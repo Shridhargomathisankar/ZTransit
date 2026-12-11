@@ -65,7 +65,7 @@ export function Navbar({
             }`}
           >
             <Radio className="h-3.5 w-3.5 text-emerald-500" />
-            TfL Live Telemetry
+            Demo: TfL Live Telemetry
           </button>
         </div>
 

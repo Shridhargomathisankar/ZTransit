@@ -12,8 +12,11 @@ interface TransitMapProps {
   journey: JourneyOption | null;
   liveVehicles: LiveVehicle[];
   focusedPoint: [number, number] | null;
+  focusedZoom?: number;
+  userLocation: [number, number] | null;
   selectedStopId?: string | null;
   onSelectStop?: (stop: TransitStop) => void;
+  onLocateMe: () => void;
 }
 
 const TILE_LAYERS: Record<
@@ -63,13 +66,17 @@ export function TransitMap({
   journey,
   liveVehicles,
   focusedPoint,
+  focusedZoom = 15,
+  userLocation,
   selectedStopId,
   onSelectStop,
+  onLocateMe,
 }: TransitMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const overlayLayerRef = useRef<L.LayerGroup | null>(null);
+  const userLayerRef = useRef<L.LayerGroup | null>(null);
   const [tileStyle, setTileStyle] = useState<TileStyle>('street');
 
   // Initialize Leaflet map once
@@ -89,16 +96,19 @@ export function TransitMap({
     }).addTo(map);
 
     const overlays = L.layerGroup().addTo(map);
+    const userLayer = L.layerGroup().addTo(map);
 
     mapRef.current = map;
     tileLayerRef.current = tileLayer;
     overlayLayerRef.current = overlays;
+    userLayerRef.current = userLayer;
 
     return () => {
       map.remove();
       mapRef.current = null;
       tileLayerRef.current = null;
       overlayLayerRef.current = null;
+      userLayerRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -253,30 +263,57 @@ export function TransitMap({
       boundsPoints.push([vehicle.lat, vehicle.lon]);
     }
 
-    if (boundsPoints.length > 1) {
+    if (boundsPoints.length > 1 && !userLocation) {
       const bounds = L.latLngBounds(boundsPoints);
       map.fitBounds(bounds, { padding: [42, 42], maxZoom: 15 });
-    } else if (boundsPoints.length === 1) {
+    } else if (boundsPoints.length === 1 && !userLocation) {
       map.flyTo(boundsPoints[0], 15, { duration: 0.6 });
     }
-  }, [stops, routePolylines, journey, liveVehicles, selectedStopId, onSelectStop]);
+  }, [stops, routePolylines, journey, liveVehicles, selectedStopId, onSelectStop, userLocation]);
+
+  // Render pulsing blue "You Are Here" marker when userLocation is active
+  useEffect(() => {
+    const map = mapRef.current;
+    const userLayer = userLayerRef.current;
+    if (!map || !userLayer) return;
+
+    userLayer.clearLayers();
+    if (!userLocation) return;
+
+    const icon = L.divIcon({
+      className: 'ztransit-user-location',
+      html: `<div style="position:relative;display:flex;align-items:center;justify-content:center;">
+        <div class="ztransit-user-pulse" style="width:18px;height:18px;border-radius:9999px;background:#2563eb;border:3px solid #ffffff;box-shadow:0 2px 8px rgba(37,99,235,0.5);"></div>
+      </div>`,
+      iconSize: [22, 22],
+      iconAnchor: [11, 11],
+    });
+
+    const marker = L.marker(userLocation, { icon })
+      .bindPopup(
+        `<div style="font-size:12px;">
+          <strong style="color:#2563eb;">You Are Here</strong><br/>
+          <span style="font-family:monospace;font-size:11px;color:#475569;">${userLocation[0].toFixed(4)}, ${userLocation[1].toFixed(4)}</span>
+        </div>`
+      )
+      .addTo(userLayer);
+
+    marker.openPopup();
+    map.flyTo(userLocation, 15, { duration: 0.7 });
+  }, [userLocation]);
 
   // Smooth flyTo when user clicks a specific stop or vehicle card
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focusedPoint) return;
-    map.flyTo(focusedPoint, 15, { duration: 0.65 });
-  }, [focusedPoint]);
-
-  const handleRecenter = () => {
-    mapRef.current?.flyTo(center, 12, { duration: 0.6 });
-  };
+    map.flyTo(focusedPoint, focusedZoom, { duration: 0.65 });
+  }, [focusedPoint, focusedZoom]);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-slate-100">
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Top-Right Tile Switcher & Recenter Controls */}
+      {/* Top-Right Tile Switcher & Locate Me Crosshair */}
       <div className="absolute right-3 top-3 z-[400] flex items-center gap-2">
         <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 p-1 shadow-md backdrop-blur-xs">
           <Layers className="ml-1.5 h-3.5 w-3.5 text-slate-400" />
@@ -298,16 +335,21 @@ export function TransitMap({
 
         <button
           type="button"
-          onClick={handleRecenter}
-          title="Recenter map"
-          className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white/95 text-slate-700 shadow-md backdrop-blur-xs transition-colors hover:bg-slate-50"
+          onClick={onLocateMe}
+          title="Locate Me (Find nearest stops & zoom to level 15)"
+          className="flex h-9 items-center gap-1.5 rounded-xl border border-blue-200 bg-white/95 px-2.5 text-xs font-semibold text-blue-700 shadow-md backdrop-blur-xs transition-colors hover:bg-blue-50"
         >
-          <LocateFixed className="h-4 w-4" />
+          <LocateFixed className="h-4 w-4 text-blue-600" />
+          <span className="hidden sm:inline">Locate Me</span>
         </button>
       </div>
 
       {/* Bottom-Left Map Legend */}
       <div className="absolute bottom-3 left-3 z-[400] flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white/95 px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-md backdrop-blur-xs">
+        <span className="flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full bg-blue-600 ring-2 ring-white" />
+          You Are Here
+        </span>
         <span className="flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full bg-sky-600 ring-2 ring-white" />
           Bus Stop

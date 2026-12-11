@@ -5,7 +5,6 @@ import type { ApiMeta, DataSource, LiveVehicle, RouteDetails } from '../types/tr
 
 interface LiveTrackerProps {
   source: DataSource;
-  onSourceChange: (source: DataSource) => void;
   onApiMeta: (meta: ApiMeta) => void;
   onLiveDataLoaded: (payload: {
     vehicles: LiveVehicle[];
@@ -20,7 +19,6 @@ const PRESET_TFL_LINES = ['24', '38', '11', '73', '148'];
 
 export function LiveTracker({
   source,
-  onSourceChange,
   onApiMeta,
   onLiveDataLoaded,
   onFocusVehicle,
@@ -109,33 +107,6 @@ export function LiveTracker({
 
   return (
     <div className="flex h-full flex-col gap-3">
-      {/* One-Click TfL Live London Banner when in Chennai mode */}
-      {source === 'chennai' ? (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
-          <span>
-            Simulating Chennai MTC fleet corridor. Want real-time GPS vehicle predictions?
-          </span>
-          <button
-            type="button"
-            onClick={() => onSourceChange('tfl')}
-            className="shrink-0 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700"
-          >
-            Switch to TfL Live London Feed
-          </button>
-        </div>
-      ) : (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900">
-          <span>Streaming real-time vehicle predictions from TfL Unified API.</span>
-          <button
-            type="button"
-            onClick={() => onSourceChange('chennai')}
-            className="shrink-0 rounded-lg bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50"
-          >
-            Back to Chennai MTC
-          </button>
-        </div>
-      )}
-
       {/* Route Input */}
       <form onSubmit={handleSubmit} className="flex gap-2">
         <input

@@ -28,3 +28,16 @@
     box-shadow: 0 0 0 8px rgba(220, 38, 38, 0);
   }
 }
+
+.ztransit-user-pulse {
+  animation: ztUserPulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+@keyframes ztUserPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.6);
+  }
+  50% {
+    box-shadow: 0 0 0 12px rgba(37, 99, 235, 0);
+  }
+}

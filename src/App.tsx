@@ -33,13 +33,16 @@ export default function App() {
   const [apiHistory, setApiHistory] = useState<ApiMeta[]>([]);
   const [health, setHealth] = useState<HealthStatus | null>(null);
 
-  // Map overlay state
+  // Map overlay & geolocation state
   const [mapStops, setMapStops] = useState<TransitStop[]>([]);
   const [routePolylines, setRoutePolylines] = useState<[number, number][][]>([]);
   const [selectedJourney, setSelectedJourney] = useState<JourneyOption | null>(null);
   const [liveVehicles, setLiveVehicles] = useState<LiveVehicle[]>([]);
   const [focusedPoint, setFocusedPoint] = useState<[number, number] | null>(null);
   const [selectedStop, setSelectedStop] = useState<TransitStop | null>(null);
+  const [userLocation, setUserLocation] = useState<[number, number] | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locationNote, setLocationNote] = useState<string | null>(null);
 
   useEffect(() => {
     fetchHealth()
@@ -60,6 +63,8 @@ export default function App() {
     setSelectedJourney(null);
     setLiveVehicles([]);
     setSelectedStop(null);
+    setUserLocation(null);
+    setLocationNote(null);
     setFocusedPoint(nextSource === 'chennai' ? [13.0827, 80.2707] : [51.5074, -0.1278]);
   };
 
@@ -69,6 +74,42 @@ export default function App() {
     if (tab !== 'live') setLiveVehicles([]);
     if (tab !== 'routes') setRoutePolylines([]);
   };
+
+  const handleLocateUser = useCallback(() => {
+    const fallbackCoords: [number, number] =
+      source === 'chennai' ? [13.0827, 80.2707] : [51.5074, -0.1278];
+    const fallbackLabel =
+      source === 'chennai'
+        ? 'Location unavailable; showing nearest stops to Chennai Central (13.0827, 80.2707).'
+        : 'Location unavailable; showing nearest stops to Central London.';
+
+    setSelectedStop(null);
+    setActiveTab('stops');
+
+    if (!navigator.geolocation) {
+      setUserLocation(fallbackCoords);
+      setLocationNote(fallbackLabel);
+      return;
+    }
+
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude];
+        setUserLocation(coords);
+        setLocationNote(
+          `Using live GPS (${coords[0].toFixed(4)}, ${coords[1].toFixed(4)}) — sorted by nearest stops.`
+        );
+        setLocating(false);
+      },
+      () => {
+        setUserLocation(fallbackCoords);
+        setLocationNote(fallbackLabel);
+        setLocating(false);
+      },
+      { enableHighAccuracy: true, timeout: 7000 }
+    );
+  }, [source]);
 
   const handleRouteLoaded = useCallback((details: RouteDetails) => {
     setSelectedJourney(null);
@@ -176,6 +217,10 @@ export default function App() {
               <StopSchedules
                 source={source}
                 preselectedStop={selectedStop}
+                userLocation={userLocation}
+                locating={locating}
+                locationNote={locationNote}
+                onUseCurrentLocation={handleLocateUser}
                 onApiMeta={recordApiMeta}
                 onStopsLoaded={handleStopsLoaded}
                 onFocusStop={handleFocusStop}
@@ -193,7 +238,6 @@ export default function App() {
             {activeTab === 'live' && (
               <LiveTracker
                 source={source}
-                onSourceChange={handleSourceChange}
                 onApiMeta={recordApiMeta}
                 onLiveDataLoaded={handleLiveDataLoaded}
                 onFocusVehicle={handleFocusVehicle}
@@ -211,15 +255,17 @@ export default function App() {
             journey={selectedJourney}
             liveVehicles={liveVehicles}
             focusedPoint={focusedPoint}
+            userLocation={userLocation}
             selectedStopId={selectedStop?.id || null}
             onSelectStop={handleViewStopSchedule}
+            onLocateMe={handleLocateUser}
           />
 
           {/* Dynamic Active Network Badge */}
           <div className="pointer-events-none absolute left-3 top-3 z-[400] hidden items-center gap-2 rounded-xl border border-slate-200 bg-white/95 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-md backdrop-blur-xs sm:inline-flex">
             <MapIcon className="h-3.5 w-3.5 text-red-600" />
             <span>
-              {source === 'chennai' ? 'Chennai MTC Network' : 'London TfL Live Network'}
+              {source === 'chennai' ? 'Chennai Transit Network' : 'Demo: TfL Live Network'}
             </span>
           </div>
         </section>

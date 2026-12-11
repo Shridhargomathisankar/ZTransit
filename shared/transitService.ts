@@ -16,6 +16,7 @@ import type {
 const TFL_BASE_URL = 'https://api.tfl.gov.uk';
 const TRANSITLAND_BASE_URL = 'https://transit.land/api/v2/rest';
 const OSRM_BASE_URL = 'https://router.project-osrm.org';
+const PHOTON_BASE_URL = 'https://photon.komoot.io/api';
 const NOMINATIM_BASE_URL = 'https://nominatim.openstreetmap.org';
 
 interface ChennaiStopEntry extends TransitStop {
@@ -615,6 +616,51 @@ async function fetchOsrmRoadGeometry(
   };
 }
 
+async function geocodeChennaiPhoton(query: string): Promise<{
+  place: { name: string; lat: number; lon: number } | null;
+  meta: ApiMeta;
+}> {
+  const url = `${PHOTON_BASE_URL}/?q=${encodeURIComponent(query)}&lat=13.0827&lon=80.2707&limit=5`;
+  const ext = await fetchExternalJson('chennai', url, {
+    authStatus: 'anonymous',
+    note: `Photon OpenStreetMap Geocoding API lookup for "${query}" biased to Chennai`,
+  });
+
+  const payload = ext.data as {
+    features?: Array<{
+      geometry?: { coordinates?: unknown };
+      properties?: { name?: string; city?: string; district?: string; state?: string };
+    }>;
+  };
+
+  const features = Array.isArray(payload?.features) ? payload.features : [];
+  // Prefer results inside Greater Chennai / Tamil Nadu bounding box
+  const chennaiMatch =
+    features.find((f) => {
+      const pair = parseCoordsPair(f.geometry?.coordinates);
+      if (!pair) return false;
+      const [lon, lat] = pair;
+      return lat >= 12.5 && lat <= 13.5 && lon >= 79.8 && lon <= 80.5;
+    }) || features[0];
+
+  if (chennaiMatch) {
+    const pair = parseCoordsPair(chennaiMatch.geometry?.coordinates);
+    if (pair) {
+      const props = chennaiMatch.properties || {};
+      return {
+        place: {
+          name: props.name || props.district || props.city || query,
+          lat: pair[1],
+          lon: pair[0],
+        },
+        meta: ext.meta,
+      };
+    }
+  }
+
+  return { place: null, meta: ext.meta };
+}
+
 async function resolveChennaiPlace(
   input: string
 ): Promise<{ name: string; lat: number; lon: number } | null> {
@@ -629,7 +675,7 @@ async function resolveChennaiPlace(
     };
   }
 
-  // 2. Match Chennai MTC stop catalog
+  // 2. Exact or tight match in Chennai MTC stop catalog
   const q = trimmed.toLowerCase().replace(/\./g, '');
   const matchedStop = CHENNAI_STOPS.find((s) => {
     const normalized = s.name.toLowerCase().replace(/\./g, '');
@@ -639,7 +685,17 @@ async function resolveChennaiPlace(
     return { name: matchedStop.name, lat: matchedStop.lat, lon: matchedStop.lon };
   }
 
-  // 3. Fallback: Nominatim geocode scoped to Chennai
+  // 3. Photon OpenStreetMap Geocoding API biased to Chennai
+  try {
+    const photon = await geocodeChennaiPhoton(trimmed);
+    if (photon.place) {
+      return photon.place;
+    }
+  } catch {
+    // fallback to Nominatim
+  }
+
+  // 4. Fallback: Nominatim geocode scoped to Chennai
   try {
     const url = `${NOMINATIM_BASE_URL}/search?q=${encodeURIComponent(
       `${trimmed}, Chennai, India`
@@ -937,14 +993,23 @@ export async function searchStops(params: {
   const query = (params.q || '').trim();
 
   if (source === 'chennai') {
-    const centerLat = Number(params.lat || 13.0418);
-    const centerLon = Number(params.lon || 80.2341);
+    let centerLat = Number(params.lat || 13.0827);
+    let centerLon = Number(params.lon || 80.2707);
     const tlKey = getTransitlandKey();
 
     let meta: ApiMeta;
-    if (tlKey) {
+    if (query) {
+      const photon = await geocodeChennaiPhoton(query);
+      meta = photon.meta;
+      if (photon.place) {
+        centerLat = photon.place.lat;
+        centerLon = photon.place.lon;
+      }
+    } else if (tlKey) {
       const url = buildTransitlandUrl('/stops', {
-        ...(query ? { search: query } : { lat: String(centerLat), lon: String(centerLon), radius: '5000' }),
+        lat: String(centerLat),
+        lon: String(centerLon),
+        radius: '5000',
         limit: '20',
       });
       const ext = await fetchExternalJson('chennai', url, {
@@ -957,7 +1022,7 @@ export async function searchStops(params: {
       const url = `${OSRM_BASE_URL}/nearest/v1/driving/${centerLon},${centerLat}?number=1`;
       const ext = await fetchExternalJson('chennai', url, {
         authStatus: 'anonymous',
-        note: 'Chennai MTC Stop Directory snapped to OSRM road network',
+        note: 'Chennai MTC Stop Directory sorted by distance from active coordinates',
       });
       meta = ext.meta;
     }
@@ -968,17 +1033,29 @@ export async function searchStops(params: {
       distanceMeters: haversineMeters(centerLat, centerLon, s.lat, s.lon),
     }));
 
-    const filtered = qLower
-      ? withDistance.filter(
-          (s) =>
-            s.name.toLowerCase().replace(/\./g, '').includes(qLower) ||
-            s.lines.some((l) => l.toLowerCase().includes(qLower))
-        )
-      : withDistance.sort((a, b) => (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0));
+    if (qLower) {
+      const directMatches = withDistance.filter(
+        (s) =>
+          s.name.toLowerCase().replace(/\./g, '').includes(qLower) ||
+          s.lines.some((l) => l.toLowerCase().includes(qLower))
+      );
+      const nearestByGeo = [...withDistance]
+        .sort((a, b) => (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0))
+        .filter((s) => !directMatches.some((d) => d.id === s.id));
+      return {
+        ok: true,
+        data: [...directMatches, ...nearestByGeo].slice(0, 12),
+        meta,
+      };
+    }
+
+    const nearest = withDistance.sort(
+      (a, b) => (a.distanceMeters ?? 0) - (b.distanceMeters ?? 0)
+    );
 
     return {
       ok: true,
-      data: filtered.slice(0, 15),
+      data: nearest.slice(0, 15),
       meta,
     };
   }

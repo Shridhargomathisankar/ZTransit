@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Clock, Loader2, MapPin, Navigation, RefreshCw, Search } from 'lucide-react';
+import { Clock, Loader2, LocateFixed, MapPin, RefreshCw, Search } from 'lucide-react';
 import { fetchStopArrivals, fetchStops } from '../services/transitApi.ts';
 import type { ApiMeta, DataSource, StopArrival, TransitStop } from '../types/transit.ts';
 
 interface StopSchedulesProps {
   source: DataSource;
   preselectedStop?: TransitStop | null;
+  userLocation: [number, number] | null;
+  locating: boolean;
+  locationNote: string | null;
+  onUseCurrentLocation: () => void;
   onApiMeta: (meta: ApiMeta) => void;
   onStopsLoaded: (stops: TransitStop[]) => void;
   onFocusStop: (stop: TransitStop) => void;
@@ -14,11 +18,15 @@ interface StopSchedulesProps {
 export function StopSchedules({
   source,
   preselectedStop,
+  userLocation,
+  locating,
+  locationNote,
+  onUseCurrentLocation,
   onApiMeta,
   onStopsLoaded,
   onFocusStop,
 }: StopSchedulesProps) {
-  const [query, setQuery] = useState(source === 'chennai' ? 'Tambaram' : '');
+  const [query, setQuery] = useState('');
   const [stops, setStops] = useState<TransitStop[]>([]);
   const [selectedStop, setSelectedStop] = useState<TransitStop | null>(preselectedStop || null);
   const [arrivals, setArrivals] = useState<StopArrival[]>([]);
@@ -26,32 +34,9 @@ export function StopSchedules({
   const [loadingArrivals, setLoadingArrivals] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadStops = async (opts: { q?: string; lat?: number; lon?: number; radius?: number }) => {
-    setLoadingStops(true);
-    setError(null);
-    try {
-      const res = await fetchStops({ source, ...opts });
-      onApiMeta(res.meta);
-      if (!res.ok) {
-        setStops([]);
-        setError(res.error || 'Could not load stops');
-        return;
-      }
-      setStops(res.data);
-      onStopsLoaded(res.data);
-      if (res.data.length > 0 && !preselectedStop) {
-        await loadArrivalsForStop(res.data[0]);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Network error');
-    } finally {
-      setLoadingStops(false);
-    }
-  };
-
-  const loadArrivalsForStop = async (stop: TransitStop) => {
+  const loadArrivalsForStop = async (stop: TransitStop, focus = true) => {
     setSelectedStop(stop);
-    onFocusStop(stop);
+    if (focus) onFocusStop(stop);
     setLoadingArrivals(true);
     setError(null);
     try {
@@ -70,6 +55,32 @@ export function StopSchedules({
     }
   };
 
+  const loadStops = async (
+    opts: { q?: string; lat?: number; lon?: number; radius?: number },
+    preserveMapFocus = false
+  ) => {
+    setLoadingStops(true);
+    setError(null);
+    try {
+      const res = await fetchStops({ source, ...opts });
+      onApiMeta(res.meta);
+      if (!res.ok) {
+        setStops([]);
+        setError(res.error || 'Could not load stops');
+        return;
+      }
+      setStops(res.data);
+      onStopsLoaded(res.data);
+      if (res.data.length > 0 && !preselectedStop) {
+        await loadArrivalsForStop(res.data[0], !preserveMapFocus);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Network error');
+    } finally {
+      setLoadingStops(false);
+    }
+  };
+
   useEffect(() => {
     if (preselectedStop) {
       setStops((prev) =>
@@ -79,23 +90,35 @@ export function StopSchedules({
       return;
     }
 
+    if (userLocation) {
+      loadStops({ lat: userLocation[0], lon: userLocation[1], radius: 1500 }, true);
+      return;
+    }
+
     setArrivals([]);
+    setQuery('');
     if (source === 'chennai') {
-      setQuery('');
-      loadStops({ lat: 13.0418, lon: 80.2341, radius: 5000 });
+      loadStops({ lat: 13.0827, lon: 80.2707, radius: 5000 });
     } else {
-      setQuery('');
       loadStops({ lat: 51.5074, lon: -0.1278, radius: 450 });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, preselectedStop?.id]);
+
+  // Reload nearest stops whenever userLocation updates
+  useEffect(() => {
+    if (!userLocation) return;
+    setQuery('');
+    loadStops({ lat: userLocation[0], lon: userLocation[1], radius: 1500 }, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userLocation]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim()) {
       loadStops(
         source === 'chennai'
-          ? { lat: 13.0418, lon: 80.2341, radius: 5000 }
+          ? { lat: 13.0827, lon: 80.2707, radius: 5000 }
           : { lat: 51.5074, lon: -0.1278, radius: 450 }
       );
       return;
@@ -103,24 +126,30 @@ export function StopSchedules({
     loadStops({ q: query.trim() });
   };
 
-  const handleUseMyLocation = () => {
-    if (!navigator.geolocation) {
-      setError('Geolocation is not supported by your browser.');
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        loadStops({ lat: pos.coords.latitude, lon: pos.coords.longitude, radius: 1500 });
-      },
-      () => {
-        setError('Unable to access device location; showing city hub stops instead.');
-      }
-    );
-  };
-
   return (
     <div className="flex h-full flex-col gap-3">
-      {/* Search + Geolocation */}
+      {/* Prominent Use My Current Location CTA */}
+      <button
+        type="button"
+        onClick={onUseCurrentLocation}
+        disabled={locating}
+        className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-3.5 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-60"
+      >
+        {locating ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <LocateFixed className="h-4 w-4" />
+        )}
+        <span>{locating ? 'Detecting Current GPS Location...' : 'Use My Current Location'}</span>
+      </button>
+
+      {locationNote && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] font-medium text-blue-800">
+          {locationNote}
+        </div>
+      )}
+
+      {/* Search Any Place / Stop */}
       <form onSubmit={handleSearch} className="flex gap-2">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -130,7 +159,7 @@ export function StopSchedules({
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
               source === 'chennai'
-                ? 'Search Chennai stop (e.g. Tambaram, T. Nagar, Guindy)...'
+                ? 'Any Chennai place/stop (e.g. Anna Nagar, Velachery, OMR)...'
                 : 'Search London bus stop (e.g. Trafalgar Square)...'
             }
             className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
@@ -145,56 +174,36 @@ export function StopSchedules({
         </button>
       </form>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() =>
-              loadStops(
-                source === 'chennai'
-                  ? { lat: 13.0418, lon: 80.2341, radius: 5000 }
-                  : { lat: 51.5074, lon: -0.1278, radius: 450 }
-              )
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
-          >
-            <MapPin className="h-3 w-3 text-sky-600" />
-            {source === 'chennai' ? 'All Chennai Hubs' : 'Central London Stops'}
-          </button>
-          {source === 'chennai' && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('Tambaram');
-                  loadStops({ q: 'Tambaram' });
-                }}
-                className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
-              >
-                Tambaram
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('T. Nagar');
-                  loadStops({ q: 'T. Nagar' });
-                }}
-                className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
-              >
-                T. Nagar
-              </button>
-            </>
-          )}
-        </div>
-
+      {/* Quick Area Pills */}
+      <div className="flex flex-wrap items-center gap-1.5">
         <button
           type="button"
-          onClick={handleUseMyLocation}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-700 hover:bg-sky-100"
+          onClick={() =>
+            loadStops(
+              source === 'chennai'
+                ? { lat: 13.0827, lon: 80.2707, radius: 5000 }
+                : { lat: 51.5074, lon: -0.1278, radius: 450 }
+            )
+          }
+          className="inline-flex items-center gap-1 rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
         >
-          <Navigation className="h-3 w-3" />
-          Nearby Me
+          <MapPin className="h-3 w-3 text-sky-600" />
+          {source === 'chennai' ? 'Chennai Central' : 'Central London'}
         </button>
+        {source === 'chennai' &&
+          ['Tambaram', 'Anna Nagar', 'Velachery', 'T. Nagar'].map((area) => (
+            <button
+              key={area}
+              type="button"
+              onClick={() => {
+                setQuery(area);
+                loadStops({ q: area });
+              }}
+              className="rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-200"
+            >
+              {area}
+            </button>
+          ))}
       </div>
 
       {error && (
@@ -236,10 +245,8 @@ export function StopSchedules({
                 </div>
               </div>
               {stop.distanceMeters !== undefined && (
-                <span className="ml-2 shrink-0 font-mono text-[11px] text-slate-400">
-                  {stop.distanceMeters >= 1000
-                    ? `${(stop.distanceMeters / 1000).toFixed(1)}km`
-                    : `${stop.distanceMeters}m`}
+                <span className="ml-2 shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-600">
+                  {(stop.distanceMeters / 1000).toFixed(2)} km
                 </span>
               )}
             </button>
