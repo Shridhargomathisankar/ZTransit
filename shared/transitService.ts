@@ -7,6 +7,7 @@ import type {
   JourneyLeg,
   JourneyOption,
   LiveVehicle,
+  PlaceSuggestion,
   RouteDetails,
   StopArrival,
   TransitRoute,
@@ -1640,6 +1641,129 @@ export async function getLiveVehicles(params: {
   };
 }
 
+export async function getPlaceSuggestions(params: {
+  source?: string;
+  q?: string;
+}): Promise<ApiResponse<PlaceSuggestion[]>> {
+  const source = parseSource(params.source);
+  const query = (params.q || '').trim();
+
+  if (query.length < 2) {
+    return {
+      ok: true,
+      data: [],
+      meta: {
+        provider: source,
+        endpoint: '',
+        method: 'GET',
+        statusCode: 200,
+        latencyMs: 0,
+        authStatus: 'anonymous',
+        timestamp: new Date().toISOString(),
+        rawPayload: [],
+      },
+    };
+  }
+
+  if (source === 'chennai') {
+    const qLower = query.toLowerCase().replace(/\./g, '');
+    const stopSuggestions: PlaceSuggestion[] = CHENNAI_STOPS.filter(
+      (s) =>
+        s.name.toLowerCase().replace(/\./g, '').includes(qLower) ||
+        s.lines.some((l) => l.toLowerCase().includes(qLower))
+    )
+      .slice(0, 4)
+      .map((s) => ({
+        id: s.id,
+        label: s.name,
+        sublabel: `MTC Stop · Routes: ${s.lines.slice(0, 4).join(', ')}`,
+        kind: 'stop',
+        lat: s.lat,
+        lon: s.lon,
+      }));
+
+    const url = `${PHOTON_BASE_URL}/?q=${encodeURIComponent(query)}&lat=13.0827&lon=80.2707&limit=5`;
+    const ext = await fetchExternalJson('chennai', url, {
+      authStatus: 'anonymous',
+      note: `Photon OSM autocomplete suggestions for "${query}"`,
+    });
+
+    const payload = ext.data as {
+      features?: Array<{
+        geometry?: { coordinates?: unknown };
+        properties?: {
+          osm_id?: number;
+          name?: string;
+          street?: string;
+          district?: string;
+          city?: string;
+          state?: string;
+        };
+      }>;
+    };
+
+    const photonSuggestions: PlaceSuggestion[] = [];
+    for (const feat of payload?.features || []) {
+      const pair = parseCoordsPair(feat.geometry?.coordinates);
+      if (!pair) continue;
+      const [lon, lat] = pair;
+      if (lat < 12.5 || lat > 13.5 || lon < 79.8 || lon > 80.5) continue;
+      const props = feat.properties || {};
+      const label = props.name || props.street || props.district || query;
+      if (stopSuggestions.some((s) => s.label.toLowerCase() === label.toLowerCase())) continue;
+      if (photonSuggestions.some((s) => s.label.toLowerCase() === label.toLowerCase())) continue;
+      const parts = [props.street, props.district, props.city || 'Chennai'].filter(
+        (v, i, arr) => v && v !== label && arr.indexOf(v) === i
+      );
+      photonSuggestions.push({
+        id: `osm-${props.osm_id || `${lat}-${lon}`}`,
+        label,
+        sublabel: parts.join(', ') || 'Chennai, Tamil Nadu',
+        kind: 'place',
+        lat,
+        lon,
+      });
+    }
+
+    return {
+      ok: true,
+      data: [...stopSuggestions, ...photonSuggestions].slice(0, 7),
+      meta: ext.meta,
+    };
+  }
+
+  // TfL StopPoint/Search
+  const tflKey = getTflKey();
+  const url = buildTflUrl(`/StopPoint/Search/${encodeURIComponent(query)}`, {
+    modes: 'bus,tube',
+    maxResults: '7',
+  });
+  const ext = await fetchExternalJson('tfl', url, {
+    authStatus: tflKey ? 'authenticated' : 'anonymous',
+  });
+
+  if (!ext.ok) {
+    return {
+      ok: false,
+      data: [],
+      error: `TfL suggestion search error (${ext.status})`,
+      meta: ext.meta,
+    };
+  }
+
+  const payload = ext.data as { matches?: Array<Record<string, unknown>> };
+  const suggestions: PlaceSuggestion[] = (payload.matches || []).map((m) => ({
+    id: String(m.id || ''),
+    label: String(m.name || 'Stop'),
+    sublabel: m.towards ? `Towards ${String(m.towards)}` : 'London Transit Stop',
+    kind: 'stop',
+    lat: Number(m.lat),
+    lon: Number(m.lon),
+  }));
+
+  return { ok: true, data: suggestions, meta: ext.meta };
+}
+
 export async function dispatchTransitRequest(
   rawPath: string,
   query: Record<string, string | undefined>
@@ -1651,6 +1775,14 @@ export async function dispatchTransitRequest(
 
   if (path === '/health' || path === '/') {
     return { status: 200, body: getHealth() };
+  }
+
+  if (path === '/suggest') {
+    const res = await getPlaceSuggestions({
+      source: query.source,
+      q: query.q,
+    });
+    return { status: res.ok ? 200 : res.meta.statusCode || 500, body: res };
   }
 
   if (path === '/routes') {

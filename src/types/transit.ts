@@ -124,3 +124,12 @@ export interface HealthStatus {
     };
   };
 }
+
+export interface PlaceSuggestion {
+  id: string;
+  label: string;
+  sublabel?: string;
+  kind: 'stop' | 'place';
+  lat?: number;
+  lon?: number;
+}

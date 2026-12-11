@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Clock, Loader2, LocateFixed, MapPin, RefreshCw, Search } from 'lucide-react';
+import { Clock, Loader2, LocateFixed, MapPin, RefreshCw } from 'lucide-react';
 import { fetchStopArrivals, fetchStops } from '../services/transitApi.ts';
-import type { ApiMeta, DataSource, StopArrival, TransitStop } from '../types/transit.ts';
+import { PlaceAutocomplete } from './PlaceAutocomplete.tsx';
+import type {
+  ApiMeta,
+  DataSource,
+  PlaceSuggestion,
+  StopArrival,
+  TransitStop,
+} from '../types/transit.ts';
 
 interface StopSchedulesProps {
   source: DataSource;
@@ -105,7 +112,7 @@ export function StopSchedules({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, preselectedStop?.id]);
 
-  // Reload nearest stops whenever userLocation updates
+  // Reload nearest stops whenever userLocation updates (from GPS, drag, or map click)
   useEffect(() => {
     if (!userLocation) return;
     setQuery('');
@@ -124,6 +131,14 @@ export function StopSchedules({
       return;
     }
     loadStops({ q: query.trim() });
+  };
+
+  const handleSuggestionSelect = (item: PlaceSuggestion) => {
+    if (item.lat !== undefined && item.lon !== undefined && item.kind === 'place') {
+      loadStops({ lat: item.lat, lon: item.lon, radius: 2000 });
+    } else {
+      loadStops({ q: item.label });
+    }
   };
 
   return (
@@ -149,22 +164,21 @@ export function StopSchedules({
         </div>
       )}
 
-      {/* Search Any Place / Stop */}
+      {/* Search Any Place / Stop with Instant Autocomplete */}
       <form onSubmit={handleSearch} className="flex gap-2">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={
-              source === 'chennai'
-                ? 'Any Chennai place/stop (e.g. Anna Nagar, Velachery, OMR)...'
-                : 'Search London bus stop (e.g. Trafalgar Square)...'
-            }
-            className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder-slate-400 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
-          />
-        </div>
+        <PlaceAutocomplete
+          source={source}
+          value={query}
+          onChange={setQuery}
+          onSelect={handleSuggestionSelect}
+          showSearchIcon
+          ariaLabel="Search bus stop or area"
+          placeholder={
+            source === 'chennai'
+              ? 'Type any place/stop (e.g. Anna, Vel, TAM)...'
+              : 'Search London bus stop (e.g. Trafalgar Square)...'
+          }
+        />
         <button
           type="submit"
           disabled={loadingStops}

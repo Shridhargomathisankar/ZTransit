@@ -12,6 +12,7 @@ async function main() {
   // 2. Test both Chennai MTC (default) and TfL Live Telemetry endpoints
   const endpoints: Array<[string, Record<string, string>]> = [
     ['/api/health', {}],
+    ['/api/suggest', { source: 'chennai', q: 'Anna' }],
     ['/api/routes', { source: 'chennai' }],
     ['/api/routes/21G/sequence', { source: 'chennai', direction: 'outbound' }],
     ['/api/stops', { source: 'chennai', q: 'Anna Nagar' }],

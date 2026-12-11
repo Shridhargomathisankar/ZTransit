@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeftRight, Bus, Clock, Loader2, MapPin, Search } from 'lucide-react';
 import { fetchRouteSequence, fetchRoutes } from '../services/transitApi.ts';
 import type {
@@ -29,16 +29,60 @@ export function RouteExplorer({
 }: RouteExplorerProps) {
   const [query, setQuery] = useState('');
   const [routes, setRoutes] = useState<TransitRoute[]>([]);
+  const [suggestions, setSuggestions] = useState<TransitRoute[]>([]);
+  const [suggestOpen, setSuggestOpen] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState<TransitRoute | null>(null);
   const [direction, setDirection] = useState<'outbound' | 'inbound'>('outbound');
   const [details, setDetails] = useState<RouteDetails | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   const [loadingSeq, setLoadingSeq] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const skipSuggestRef = useRef(false);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target as Node)) {
+        setSuggestOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  // Debounced 250ms autocomplete dropdown for route numbers & corridor names
+  useEffect(() => {
+    if (skipSuggestRef.current) {
+      skipSuggestRef.current = false;
+      return;
+    }
+
+    const q = query.trim();
+    if (!q) {
+      setSuggestions([]);
+      setSuggestOpen(false);
+      return;
+    }
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetchRoutes({ source, q });
+        if (res.ok) {
+          setSuggestions(res.data.slice(0, 8));
+          setSuggestOpen(res.data.length > 0);
+        }
+      } catch {
+        // ignore transient typing failures
+      }
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [query, source]);
 
   const loadRouteList = async (searchTerm: string) => {
     setLoadingList(true);
     setError(null);
+    setSuggestOpen(false);
     try {
       const res = await fetchRoutes({ source, q: searchTerm });
       onApiMeta(res.meta);
@@ -48,7 +92,7 @@ export function RouteExplorer({
         return;
       }
       setRoutes(res.data);
-      if (res.data.length > 0 && !searchTerm) {
+      if (res.data.length > 0) {
         await loadSequence(res.data[0], direction);
       }
     } catch (err) {
@@ -60,6 +104,7 @@ export function RouteExplorer({
 
   const loadSequence = async (route: TransitRoute, dir: 'outbound' | 'inbound') => {
     setSelectedRoute(route);
+    setSuggestOpen(false);
     setLoadingSeq(true);
     setError(null);
     try {
@@ -84,7 +129,10 @@ export function RouteExplorer({
 
   useEffect(() => {
     const defaultQ = source === 'tfl' ? '24' : '';
+    skipSuggestRef.current = true;
     setQuery(defaultQ);
+    setSuggestions([]);
+    setSuggestOpen(false);
     setSelectedRoute(null);
     setDetails(null);
     setError(null);
@@ -129,25 +177,67 @@ export function RouteExplorer({
     }
   };
 
+  const handleSelectSuggestion = (route: TransitRoute) => {
+    skipSuggestRef.current = true;
+    setQuery(route.shortName);
+    setSuggestOpen(false);
+    loadSequence(route, direction);
+  };
+
   const presets = source === 'chennai' ? PRESET_CHENNAI_ROUTES : PRESET_TFL_ROUTES;
 
   return (
     <div className="flex h-full flex-col gap-3">
-      {/* Search Bar */}
+      {/* Search Bar with Autocomplete Dropdown */}
       <form onSubmit={handleSubmit} className="flex gap-2">
-        <div className="relative flex-1">
+        <div ref={searchBoxRef} className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={query}
+            onFocus={() => {
+              if (suggestions.length > 0) setSuggestOpen(true);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setSuggestOpen(false);
+            }}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
               source === 'chennai'
-                ? 'Search Chennai MTC (e.g. 21G, 570, CMBT)...'
+                ? 'Search Chennai MTC (e.g. 21, TAM, CMBT)...'
                 : 'Search London bus (e.g. 24, 38, Camden)...'
             }
             className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder-slate-400 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-500/20"
           />
+
+          {suggestOpen && suggestions.length > 0 && (
+            <ul
+              role="listbox"
+              className="absolute left-0 right-0 top-full z-50 mt-1 max-h-56 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-xl"
+            >
+              {suggestions.map((route) => (
+                <li key={route.id}>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSuggestion(route)}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition hover:bg-slate-50"
+                  >
+                    <span className="inline-flex min-w-[2.25rem] items-center justify-center rounded-md bg-red-600 px-1.5 py-0.5 font-mono text-xs font-bold text-white">
+                      {route.shortName}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-semibold text-slate-900">
+                        {route.longName}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-500">
+                        {route.operator || route.mode}
+                      </div>
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
         <button
           type="submit"
@@ -166,6 +256,7 @@ export function RouteExplorer({
             key={num}
             type="button"
             onClick={() => {
+              skipSuggestRef.current = true;
               setQuery(num);
               loadSequence(
                 { id: num, shortName: num, longName: `Route ${num}`, mode: 'bus' },

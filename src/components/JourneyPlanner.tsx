@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpDown, Bus, Footprints, Loader2, Navigation, Route, TrainFront } from 'lucide-react';
 import { fetchJourneyPlan } from '../services/transitApi.ts';
+import { PlaceAutocomplete } from './PlaceAutocomplete.tsx';
 import type { ApiMeta, DataSource, JourneyOption } from '../types/transit.ts';
 
 interface JourneyPlannerProps {
@@ -12,7 +13,7 @@ interface JourneyPlannerProps {
 const CHENNAI_PRESETS = [
   { label: 'Tambaram → T. Nagar', from: 'Tambaram', to: 'T. Nagar' },
   { label: 'CMBT → Kelambakkam', from: 'CMBT', to: 'Kelambakkam' },
-  { label: 'Broadway → Guindy', from: 'Broadway', to: 'Guindy' },
+  { label: 'Anna Nagar → Velachery', from: 'Anna Nagar', to: 'Velachery' },
 ];
 
 const TFL_PRESETS = [
@@ -101,14 +102,18 @@ export function JourneyPlanner({
             <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               Origin
             </label>
-            <input
-              type="text"
+            <PlaceAutocomplete
+              source={source}
               value={from}
-              onChange={(e) => setFrom(e.target.value)}
+              onChange={setFrom}
+              onSelect={(item) => {
+                setFrom(item.label);
+              }}
+              ariaLabel="Origin location"
+              focusRingClass="focus:border-emerald-500 focus:ring-emerald-500/20"
               placeholder={
-                source === 'chennai' ? 'e.g. Tambaram, CMBT, Broadway' : 'Place name or lat,lon'
+                source === 'chennai' ? 'e.g. Tambaram, Anna Nagar, CMBT' : 'Place name or lat,lon'
               }
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
             />
           </div>
 
@@ -116,7 +121,7 @@ export function JourneyPlanner({
             type="button"
             onClick={handleSwap}
             title="Swap origin and destination"
-            className="absolute right-2.5 top-[42%] z-10 rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 shadow-xs hover:bg-slate-50 hover:text-slate-900"
+            className="absolute right-2.5 top-[42%] z-20 rounded-lg border border-slate-200 bg-white p-1.5 text-slate-500 shadow-xs hover:bg-slate-50 hover:text-slate-900"
           >
             <ArrowUpDown className="h-3.5 w-3.5" />
           </button>
@@ -125,14 +130,19 @@ export function JourneyPlanner({
             <label className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               Destination
             </label>
-            <input
-              type="text"
+            <PlaceAutocomplete
+              source={source}
               value={to}
-              onChange={(e) => setTo(e.target.value)}
+              onChange={setTo}
+              onSelect={(item) => {
+                setTo(item.label);
+                runPlan(from, item.label);
+              }}
+              ariaLabel="Destination location"
+              focusRingClass="focus:border-red-500 focus:ring-red-500/20"
               placeholder={
-                source === 'chennai' ? 'e.g. T. Nagar, Guindy, Adyar' : 'Place name or lat,lon'
+                source === 'chennai' ? 'e.g. T. Nagar, Velachery, Guindy' : 'Place name or lat,lon'
               }
-              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder-slate-400 focus:border-red-500 focus:outline-none focus:ring-2 focus:ring-red-500/20"
             />
           </div>
         </div>

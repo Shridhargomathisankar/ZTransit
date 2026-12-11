@@ -78,17 +78,15 @@ export default function App() {
   const handleLocateUser = useCallback(() => {
     const fallbackCoords: [number, number] =
       source === 'chennai' ? [13.0827, 80.2707] : [51.5074, -0.1278];
-    const fallbackLabel =
-      source === 'chennai'
-        ? 'Location unavailable; showing nearest stops to Chennai Central (13.0827, 80.2707).'
-        : 'Location unavailable; showing nearest stops to Central London.';
+    const fineTuneNote =
+      'Location detected — drag the blue pin or click the map to fine-tune your exact spot.';
 
     setSelectedStop(null);
     setActiveTab('stops');
 
     if (!navigator.geolocation) {
       setUserLocation(fallbackCoords);
-      setLocationNote(fallbackLabel);
+      setLocationNote(fineTuneNote);
       return;
     }
 
@@ -97,19 +95,26 @@ export default function App() {
       (pos) => {
         const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude];
         setUserLocation(coords);
-        setLocationNote(
-          `Using live GPS (${coords[0].toFixed(4)}, ${coords[1].toFixed(4)}) — sorted by nearest stops.`
-        );
+        setLocationNote(fineTuneNote);
         setLocating(false);
       },
       () => {
         setUserLocation(fallbackCoords);
-        setLocationNote(fallbackLabel);
+        setLocationNote(fineTuneNote);
         setLocating(false);
       },
       { enableHighAccuracy: true, timeout: 7000 }
     );
   }, [source]);
+
+  const handleUserLocationChange = useCallback((coords: [number, number]) => {
+    setSelectedStop(null);
+    setActiveTab('stops');
+    setUserLocation(coords);
+    setLocationNote(
+      'Location detected — drag the blue pin or click the map to fine-tune your exact spot.'
+    );
+  }, []);
 
   const handleRouteLoaded = useCallback((details: RouteDetails) => {
     setSelectedJourney(null);
@@ -259,6 +264,7 @@ export default function App() {
             selectedStopId={selectedStop?.id || null}
             onSelectStop={handleViewStopSchedule}
             onLocateMe={handleLocateUser}
+            onUserLocationChange={handleUserLocationChange}
           />
 
           {/* Dynamic Active Network Badge */}

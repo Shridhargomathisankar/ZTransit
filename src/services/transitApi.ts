@@ -4,6 +4,7 @@ import type {
   HealthStatus,
   JourneyOption,
   LiveVehicle,
+  PlaceSuggestion,
   RouteDetails,
   StopArrival,
   TransitRoute,
@@ -99,4 +100,17 @@ export async function fetchLiveVehicles(params: {
   return requestApi<LiveVehicle[]>(
     `/api/live/${encodeURIComponent(params.routeId)}?${qs.toString()}`
   );
+}
+
+export async function fetchPlaceSuggestions(params: {
+  source: DataSource;
+  q: string;
+  signal?: AbortSignal;
+}): Promise<ApiResponse<PlaceSuggestion[]>> {
+  const qs = new URLSearchParams({ source: params.source, q: params.q });
+  const response = await fetch(`/api/suggest?${qs.toString()}`, {
+    headers: { Accept: 'application/json' },
+    signal: params.signal,
+  });
+  return (await response.json()) as ApiResponse<PlaceSuggestion[]>;
 }
