@@ -1,0 +1,531 @@
+{
+  "info": {
+    "_postman_id": "a7d9b6f0-4f88-4c22-9f4e-7c1e9a500101",
+    "name": "ZTransit – Public Transport Assistant API Collection",
+    "description": "Complete Postman v2.1 collection covering ZTransit Chennai MTC (OSRM + Transitland) and TfL Live Telemetry proxy endpoints, plus direct third-party OSRM, TfL Unified API, and Transitland v2 REST API endpoints.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000", "type": "string" },
+    { "key": "chennaiRouteId", "value": "21G", "type": "string" },
+    { "key": "chennaiStopId", "value": "mtc-tambaram", "type": "string" },
+    { "key": "tflRouteId", "value": "24", "type": "string" },
+    { "key": "tflStopId", "value": "490013766E", "type": "string" },
+    { "key": "tfl_app_key", "value": "", "type": "string" },
+    { "key": "transitland_api_key", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. ZTransit Chennai MTC Proxy (/api/*?source=chennai)",
+      "description": "Default Chennai MTC endpoints powered by OSRM Public Routing API (road-snapped geometries) & optional Transitland v2 REST API.",
+      "item": [
+        {
+          "name": "Health & Provider Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Response reports chennai and tfl providers ready', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.status).to.eql('ok');",
+                  "  pm.expect(json.providers).to.have.property('chennai');",
+                  "  pm.expect(json.providers).to.have.property('tfl');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "health"]
+            }
+          }
+        },
+        {
+          "name": "Search Chennai MTC Routes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns Chennai MTC routes and 200 OK external meta', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.ok).to.eql(true);",
+                  "  pm.expect(json.data).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(json.meta.provider).to.eql('chennai');",
+                  "  pm.expect(json.meta.statusCode).to.eql(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/routes?source=chennai",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "routes"],
+              "query": [{ "key": "source", "value": "chennai" }]
+            }
+          }
+        },
+        {
+          "name": "Chennai Route Sequence & OSRM Corridor",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns ordered Chennai stops and OSRM road-snapped polyline', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.ok).to.eql(true);",
+                  "  pm.expect(json.data.stops).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(json.data.geometry[0].length).to.be.above(10);",
+                  "  pm.expect(json.meta.endpoint).to.include('router.project-osrm.org');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/routes/{{chennaiRouteId}}/sequence?source=chennai&direction=outbound",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "routes", "{{chennaiRouteId}}", "sequence"],
+              "query": [
+                { "key": "source", "value": "chennai" },
+                { "key": "direction", "value": "outbound" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Search Chennai Stops (Tambaram)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns matching Chennai bus stops', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.ok).to.eql(true);",
+                  "  pm.expect(json.data).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/stops?source=chennai&q=Tambaram",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "stops"],
+              "query": [
+                { "key": "source", "value": "chennai" },
+                { "key": "q", "value": "Tambaram" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Chennai Stop Schedules",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns MTC arrival schedules', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.ok).to.eql(true);",
+                  "  pm.expect(json.data).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/stops/{{chennaiStopId}}/arrivals?source=chennai",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "stops", "{{chennaiStopId}}", "arrivals"],
+              "query": [{ "key": "source", "value": "chennai" }]
+            }
+          }
+        },
+        {
+          "name": "Plan Chennai Journey (Tambaram -> T. Nagar)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns multi-leg journey with OSRM polyline', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.ok).to.eql(true);",
+                  "  pm.expect(json.data).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(json.meta.endpoint).to.include('router.project-osrm.org');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/journey?source=chennai&from=Tambaram&to=T.%20Nagar",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "journey"],
+              "query": [
+                { "key": "source", "value": "chennai" },
+                { "key": "from", "value": "Tambaram" },
+                { "key": "to", "value": "T. Nagar" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Chennai Live Bus Fleet Corridor (21G)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns active MTC vehicles along corridor', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.ok).to.eql(true);",
+                  "  pm.expect(json.data).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/live/{{chennaiRouteId}}?source=chennai",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "live", "{{chennaiRouteId}}"],
+              "query": [{ "key": "source", "value": "chennai" }]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. ZTransit TfL Live Telemetry Proxy (/api/*?source=tfl)",
+      "description": "London TfL Live Telemetry endpoints via ZTransit proxy.",
+      "item": [
+        {
+          "name": "Search Routes (TfL)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns route list and TfL meta', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.ok).to.eql(true);",
+                  "  pm.expect(json.data).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(json.meta.provider).to.eql('tfl');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/routes?source=tfl&q={{tflRouteId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "routes"],
+              "query": [
+                { "key": "source", "value": "tfl" },
+                { "key": "q", "value": "{{tflRouteId}}" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Route Sequence & Geometry (TfL)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns ordered stops and polyline geometry', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.ok).to.eql(true);",
+                  "  pm.expect(json.data.stops).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/routes/{{tflRouteId}}/sequence?source=tfl&direction=outbound",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "routes", "{{tflRouteId}}", "sequence"],
+              "query": [
+                { "key": "source", "value": "tfl" },
+                { "key": "direction", "value": "outbound" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Stop Live Arrivals (TfL)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns arrivals array', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.ok).to.eql(true);",
+                  "  pm.expect(json.data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/stops/{{tflStopId}}/arrivals?source=tfl",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "stops", "{{tflStopId}}", "arrivals"],
+              "query": [{ "key": "source", "value": "tfl" }]
+            }
+          }
+        },
+        {
+          "name": "Plan Multi-Leg Journey (TfL)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns journey itineraries', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.ok).to.eql(true);",
+                  "  pm.expect(json.data).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/journey?source=tfl&from=Trafalgar%20Square&to=Waterloo%20Station",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "journey"],
+              "query": [
+                { "key": "source", "value": "tfl" },
+                { "key": "from", "value": "Trafalgar Square" },
+                { "key": "to", "value": "Waterloo Station" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Live Vehicle Telemetry (TfL)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns live vehicle array', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.ok).to.eql(true);",
+                  "  pm.expect(json.data).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/live/{{tflRouteId}}?source=tfl",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "live", "{{tflRouteId}}"],
+              "query": [{ "key": "source", "value": "tfl" }]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Direct Third-Party APIs (OSRM, TfL, Transitland)",
+      "description": "Direct requests to OSRM Public Routing API, TfL Unified API, and Transitland v2 REST API.",
+      "item": [
+        {
+          "name": "OSRM Chennai Road Route (Tambaram -> T. Nagar)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns OSRM Ok code and GeoJSON route', function () {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.code).to.eql('Ok');",
+                  "  pm.expect(json.routes).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "https://router.project-osrm.org/route/v1/driving/80.1275,12.9249;80.2341,13.0418?overview=full&geometries=geojson&steps=true",
+              "protocol": "https",
+              "host": ["router", "project-osrm", "org"],
+              "path": ["route", "v1", "driving", "80.1275,12.9249;80.2341,13.0418"],
+              "query": [
+                { "key": "overview", "value": "full" },
+                { "key": "geometries", "value": "geojson" },
+                { "key": "steps", "value": "true" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "TfL All Bus Lines",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns array of London bus lines', function () {",
+                  "  pm.expect(pm.response.json()).to.be.an('array').that.is.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "https://api.tfl.gov.uk/Line/Mode/bus",
+              "protocol": "https",
+              "host": ["api", "tfl", "gov", "uk"],
+              "path": ["Line", "Mode", "bus"]
+            }
+          }
+        },
+        {
+          "name": "TfL Line Live Arrivals (Active Vehicles)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200', function () { pm.response.to.have.status(200); });",
+                  "pm.test('Returns live vehicle predictions', function () {",
+                  "  pm.expect(pm.response.json()).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "https://api.tfl.gov.uk/Line/{{tflRouteId}}/Arrivals",
+              "protocol": "https",
+              "host": ["api", "tfl", "gov", "uk"],
+              "path": ["Line", "{{tflRouteId}}", "Arrivals"]
+            }
+          }
+        },
+        {
+          "name": "Transitland v2 Routes Near Chennai (Optional Key)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Returns 200 with valid key or 401 when unauthenticated', function () {",
+                  "  pm.expect([200, 401]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "apikey", "value": "{{transitland_api_key}}" }],
+            "url": {
+              "raw": "https://transit.land/api/v2/rest/routes?lat=13.0827&lon=80.2707&radius=15000&limit=10",
+              "protocol": "https",
+              "host": ["transit", "land"],
+              "path": ["api", "v2", "rest", "routes"],
+              "query": [
+                { "key": "lat", "value": "13.0827" },
+                { "key": "lon", "value": "80.2707" },
+                { "key": "radius", "value": "15000" },
+                { "key": "limit", "value": "10" }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
