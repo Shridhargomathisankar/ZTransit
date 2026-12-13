@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import * as maplibregl from 'maplibre-gl';
-import { Box, Compass, Layers, LocateFixed, MousePointerClick } from 'lucide-react';
+import { Box, Compass, Eye, Layers, LocateFixed, MousePointerClick } from 'lucide-react';
 import type {
   JourneyLeg,
   JourneyOption,
@@ -33,7 +33,7 @@ export interface TransitMap3DProps {
   onLocationChange: (coords: [number, number]) => void;
 }
 
-const RASTER_FALLBACK_STYLE: maplibregl.StyleSpecification = {
+const RASTER_STYLE: maplibregl.StyleSpecification = {
   version: 8,
   sources: {
     'osm-raster': {
@@ -42,22 +42,8 @@ const RASTER_FALLBACK_STYLE: maplibregl.StyleSpecification = {
       tileSize: 256,
       attribution: '&copy; OpenStreetMap contributors',
     },
-    'esri-light': {
-      type: 'raster',
-      tiles: [
-        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      ],
-      tileSize: 256,
-      attribution: 'Tiles &copy; Esri',
-    },
   },
   layers: [
-    {
-      id: 'esri-light-layer',
-      type: 'raster',
-      source: 'esri-light',
-      paint: { 'raster-opacity': 0.35 },
-    },
     {
       id: 'osm-raster-layer',
       type: 'raster',
@@ -70,9 +56,11 @@ const RASTER_FALLBACK_STYLE: maplibregl.StyleSpecification = {
 const STYLES: Record<MapTheme, { label: string; style: string | maplibregl.StyleSpecification }> = {
   liberty: { label: '3D Liberty', style: 'https://tiles.openfreemap.org/styles/liberty' },
   positron: { label: 'Clean Positron', style: 'https://tiles.openfreemap.org/styles/positron' },
-  raster: { label: 'OSM Raster', style: RASTER_FALLBACK_STYLE },
+  raster: { label: '2D Flat / Raster', style: RASTER_STYLE },
 };
 
+const TERRAIN_SOURCE_ID = 'terrainSource';
+const BUILDING_3D_LAYER_ID = '3d-buildings';
 const SOURCE_ROUTES_ID = 'ztransit-routes-source';
 const LAYER_GLOW_ID = 'ztransit-routes-glow';
 const LAYER_LINE_ID = 'ztransit-routes-line';
@@ -128,60 +116,133 @@ export function TransitMap3D({
   const onLocationChangeRef = useRef(onLocationChange);
   const onSelectStopRef = useRef(onSelectStop);
   const dataSyncRef = useRef<() => void>(() => {});
-  const vectorWatchdogRef = useRef<number | null>(null);
-  const mapThemeRef = useRef<MapTheme>('liberty');
 
   const [mapTheme, setMapTheme] = useState<MapTheme>('liberty');
-  const [is3D, setIs3D] = useState(true);
+  const [cameraMode, setCameraMode] = useState<'eye3d' | 'top2d'>('eye3d');
   const [setLocationMode, setSetLocationMode] = useState(false);
-  const [fallbackNotice, setFallbackNotice] = useState(false);
 
+  const cameraModeRef = useRef(cameraMode);
+  const mapThemeRef = useRef(mapTheme);
   onLocationChangeRef.current = onLocationChange;
   onSelectStopRef.current = onSelectStop;
+  cameraModeRef.current = cameraMode;
   mapThemeRef.current = mapTheme;
 
   const activePolylines = routePolylines ?? routes ?? [];
   const activeLegs = journeyLegs ?? journey?.legs ?? [];
   const activeStopId = selectedStopId ?? selectedStop?.id ?? null;
 
-  const clearWatchdog = () => {
-    if (vectorWatchdogRef.current !== null) {
-      window.clearTimeout(vectorWatchdogRef.current);
-      vectorWatchdogRef.current = null;
+  const apply3DEnvironment = (map: maplibregl.Map, enable3D: boolean, theme: MapTheme) => {
+    const isVector = theme !== 'raster';
+
+    // 1. Add / configure 3D Extruded Buildings (minzoom: 12, height-interpolated shading)
+    if (isVector && map.getSource('openmaptiles')) {
+      const buildingColorExpr: maplibregl.ExpressionSpecification = [
+        'interpolate',
+        ['linear'],
+        ['coalesce', ['get', 'render_height'], 12],
+        0,
+        '#cbd5e1',
+        25,
+        '#94a3b8',
+        60,
+        '#6366f1',
+      ];
+      const buildingHeightExpr: maplibregl.ExpressionSpecification = [
+        'coalesce',
+        ['get', 'render_height'],
+        12,
+      ];
+      const buildingBaseExpr: maplibregl.ExpressionSpecification = [
+        'coalesce',
+        ['get', 'render_min_height'],
+        0,
+      ];
+
+      // Replace or upgrade built-in 'building-3d' / add custom '3d-buildings'
+      if (map.getLayer('building-3d')) {
+        try {
+          map.setLayerZoomRange('building-3d', 12, 24);
+          map.setPaintProperty('building-3d', 'fill-extrusion-color', buildingColorExpr);
+          map.setPaintProperty('building-3d', 'fill-extrusion-opacity', enable3D ? 0.92 : 0.3);
+        } catch {
+          // ignore style property diffs
+        }
+      } else if (!map.getLayer(BUILDING_3D_LAYER_ID)) {
+        try {
+          map.addLayer({
+            id: BUILDING_3D_LAYER_ID,
+            source: 'openmaptiles',
+            'source-layer': 'building',
+            type: 'fill-extrusion',
+            minzoom: 12,
+            paint: {
+              'fill-extrusion-color': buildingColorExpr,
+              'fill-extrusion-height': buildingHeightExpr,
+              'fill-extrusion-base': buildingBaseExpr,
+              'fill-extrusion-opacity': enable3D ? 0.92 : 0.3,
+            },
+          });
+        } catch {
+          // ignore if building source-layer unavailable
+        }
+      } else {
+        try {
+          map.setPaintProperty(
+            BUILDING_3D_LAYER_ID,
+            'fill-extrusion-opacity',
+            enable3D ? 0.92 : 0.3
+          );
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    // 2. Mapterhorn Terrarium 3D DEM Terrain + Sky Horizon
+    if (isVector) {
+      try {
+        if (!map.getSource(TERRAIN_SOURCE_ID)) {
+          map.addSource(TERRAIN_SOURCE_ID, {
+            type: 'raster-dem',
+            url: 'https://tiles.mapterhorn.com/tilejson.json',
+            encoding: 'terrarium',
+            tileSize: 512,
+          });
+        }
+        map.setTerrain(
+          enable3D ? { source: TERRAIN_SOURCE_ID, exaggeration: 1.4 } : null
+        );
+      } catch {
+        // ignore if terrain source fails
+      }
+
+      try {
+        map.setSky({
+          'sky-color': '#7dd3fc',
+          'sky-horizon-blend': 0.5,
+          'horizon-color': '#e2e8f0',
+          'horizon-fog-blend': 0.55,
+          'fog-color': '#f1f5f9',
+          'fog-ground-blend': 0.35,
+          'atmosphere-blend': 0.85,
+        });
+      } catch {
+        // ignore
+      }
+    } else {
+      try {
+        map.setTerrain(null);
+      } catch {
+        // ignore
+      }
     }
   };
 
-  // Ensure 3D extruded buildings & route GeoJSON layers exist on the active style
+  // Ensure route GeoJSON layers & 3D buildings/terrain exist on active style
   const setupMapLayers = (map: maplibregl.Map) => {
-    // 1. Configure or add 3D buildings layer for zoom >= 14
-    if (map.getLayer('building-3d')) {
-      try {
-        map.setLayerZoomRange('building-3d', 14, 24);
-        map.setPaintProperty('building-3d', 'fill-extrusion-opacity', 0.78);
-      } catch {
-        // Ignore if style layer properties differ
-      }
-    } else if (map.getSource('openmaptiles')) {
-      try {
-        map.addLayer({
-          id: 'building-3d',
-          source: 'openmaptiles',
-          'source-layer': 'building',
-          type: 'fill-extrusion',
-          minzoom: 14,
-          paint: {
-            'fill-extrusion-color': '#cbd5e1',
-            'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 12],
-            'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
-            'fill-extrusion-opacity': 0.72,
-          },
-        });
-      } catch {
-        // Ignore if source layer unavailable
-      }
-    }
+    apply3DEnvironment(map, cameraModeRef.current === 'eye3d', mapThemeRef.current);
 
-    // 2. Add GeoJSON source + glowing route layers
     if (!map.getSource(SOURCE_ROUTES_ID)) {
       map.addSource(SOURCE_ROUTES_ID, {
         type: 'geojson',
@@ -198,8 +259,8 @@ export function TransitMap3D({
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: {
           'line-color': ['get', 'color'],
-          'line-width': 11,
-          'line-opacity': 0.25,
+          'line-width': 12,
+          'line-opacity': 0.28,
           'line-blur': 4,
         },
       });
@@ -214,8 +275,8 @@ export function TransitMap3D({
         layout: { 'line-join': 'round', 'line-cap': 'round' },
         paint: {
           'line-color': ['get', 'color'],
-          'line-width': 4.5,
-          'line-opacity': 0.95,
+          'line-width': 4.8,
+          'line-opacity': 0.96,
         },
       });
     }
@@ -239,7 +300,7 @@ export function TransitMap3D({
     dataSyncRef.current();
   };
 
-  // Initialize MapLibre GL JS map once + ResizeObserver + vector->raster fallback
+  // Initialize MapLibre GL JS once (locked on OpenFreeMap Liberty unless user toggles)
   useEffect(() => {
     const el = containerRef.current;
     if (!el || mapRef.current) return;
@@ -248,10 +309,10 @@ export function TransitMap3D({
       container: el,
       style: STYLES.liberty.style,
       center: [center[1], center[0]],
-      zoom: 12.5,
-      pitch: 55,
-      bearing: -18,
-      maxPitch: 75,
+      zoom: 13.5,
+      pitch: 64,
+      bearing: -20,
+      maxPitch: 85,
     });
 
     map.addControl(
@@ -259,50 +320,13 @@ export function TransitMap3D({
       'bottom-right'
     );
 
-    const triggerRasterFallback = () => {
-      clearWatchdog();
-      if (mapThemeRef.current !== 'raster') {
-        mapThemeRef.current = 'raster';
-        setMapTheme('raster');
-        setFallbackNotice(true);
-        map.setStyle(RASTER_FALLBACK_STYLE);
-      }
-    };
-
-    // Start 3.5s watchdog on initial vector load
-    vectorWatchdogRef.current = window.setTimeout(() => {
-      if (mapThemeRef.current !== 'raster' && !map.isStyleLoaded()) {
-        triggerRasterFallback();
-      }
-    }, 3500);
-
     map.on('style.load', () => {
       setupMapLayers(map);
       map.resize();
     });
 
-    map.on('styledata', () => {
-      if (map.isStyleLoaded()) {
-        clearWatchdog();
-      }
-    });
-
     map.on('load', () => {
-      clearWatchdog();
       map.resize();
-    });
-
-    map.on('error', (evt) => {
-      const errMsg = evt?.error?.message || '';
-      const isVectorSourceErr =
-        mapThemeRef.current !== 'raster' &&
-        (errMsg.includes('openfreemap') ||
-          errMsg.includes('Failed to fetch') ||
-          errMsg.includes('Load failed') ||
-          !map.isStyleLoaded());
-      if (isVectorSourceErr) {
-        triggerRasterFallback();
-      }
     });
 
     const resizeObserver = new ResizeObserver(() => {
@@ -313,7 +337,6 @@ export function TransitMap3D({
     mapRef.current = map;
 
     return () => {
-      clearWatchdog();
       resizeObserver.disconnect();
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
@@ -325,36 +348,54 @@ export function TransitMap3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Switch style when user picks 3D Liberty / Clean Positron / OSM Raster
+  // Explicit user style switch (never auto-downgrades)
   const handleSelectTheme = (theme: MapTheme) => {
     const map = mapRef.current;
     setMapTheme(theme);
-    setFallbackNotice(false);
-    if (!map) return;
-
-    clearWatchdog();
-    if (theme !== 'raster') {
-      vectorWatchdogRef.current = window.setTimeout(() => {
-        if (mapThemeRef.current !== 'raster' && !map.isStyleLoaded()) {
-          setMapTheme('raster');
-          setFallbackNotice(true);
-          map.setStyle(RASTER_FALLBACK_STYLE);
-        }
-      }, 3500);
+    mapThemeRef.current = theme;
+    if (theme === 'raster') {
+      setCameraMode('top2d');
+      cameraModeRef.current = 'top2d';
     }
-    map.setStyle(STYLES[theme].style);
+    if (map) {
+      map.setStyle(STYLES[theme].style);
+      if (theme === 'raster') {
+        map.easeTo({ pitch: 0, bearing: 0, duration: 500 });
+      }
+    }
   };
 
-  // Toggle 2D / 3D tilt
-  useEffect(() => {
+  // Camera perspective buttons: Eye-Level 3D vs 2D Top-Down
+  const handleCameraPreset = (mode: 'eye3d' | 'top2d') => {
     const map = mapRef.current;
+    setCameraMode(mode);
+    cameraModeRef.current = mode;
+
     if (!map) return;
-    map.easeTo({
-      pitch: is3D ? 60 : 0,
-      bearing: is3D ? -20 : 0,
-      duration: 650,
-    });
-  }, [is3D]);
+
+    if (mode === 'eye3d') {
+      if (mapThemeRef.current === 'raster') {
+        setMapTheme('liberty');
+        mapThemeRef.current = 'liberty';
+        map.setStyle(STYLES.liberty.style);
+      } else {
+        apply3DEnvironment(map, true, mapThemeRef.current);
+      }
+      map.easeTo({
+        pitch: 72,
+        zoom: Math.max(map.getZoom(), 16),
+        bearing: -20,
+        duration: 750,
+      });
+    } else {
+      apply3DEnvironment(map, false, mapThemeRef.current);
+      map.easeTo({
+        pitch: 0,
+        bearing: 0,
+        duration: 600,
+      });
+    }
+  };
 
   // Handle "Set Location" click-on-map mode
   useEffect(() => {
@@ -559,7 +600,8 @@ export function TransitMap3D({
         boundsPts.push([vehicle.lon, vehicle.lat]);
       }
 
-      // Fit bounds cleanly unless user location lock is driving the camera
+      const targetPitch = cameraModeRef.current === 'eye3d' ? 66 : 0;
+
       if (boundsPts.length > 1 && !userLocation) {
         const bounds = boundsPts.reduce(
           (b, coord) => b.extend(coord),
@@ -567,18 +609,18 @@ export function TransitMap3D({
         );
         map.fitBounds(bounds, {
           padding: 55,
-          maxZoom: 15,
-          pitch: is3D ? 55 : 0,
+          maxZoom: 15.5,
+          pitch: targetPitch,
           duration: 750,
         });
       } else if (boundsPts.length === 1 && !userLocation) {
-        map.flyTo({ center: boundsPts[0], zoom: 15, duration: 650 });
+        map.flyTo({ center: boundsPts[0], zoom: 15.5, pitch: targetPitch, duration: 650 });
       }
     };
 
     dataSyncRef.current = syncData;
     syncData();
-  }, [activePolylines, activeLegs, budgetMode, stops, liveVehicles, activeStopId, userLocation, is3D]);
+  }, [activePolylines, activeLegs, budgetMode, stops, liveVehicles, activeStopId, userLocation]);
 
   // Render draggable pulsing blue "You Are Here" marker
   useEffect(() => {
@@ -627,13 +669,13 @@ export function TransitMap3D({
     marker.togglePopup();
     map.flyTo({
       center: [userLocation[1], userLocation[0]],
-      zoom: Math.max(map.getZoom(), 15),
-      pitch: is3D ? 58 : 0,
+      zoom: Math.max(map.getZoom(), 15.5),
+      pitch: cameraModeRef.current === 'eye3d' ? 68 : 0,
       duration: 650,
     });
 
     userMarkerRef.current = marker;
-  }, [userLocation, userAreaLabel, userAccuracyMeters, is3D]);
+  }, [userLocation, userAreaLabel, userAccuracyMeters]);
 
   // Smooth flyTo when user focuses a stop or vehicle
   useEffect(() => {
@@ -641,19 +683,19 @@ export function TransitMap3D({
     if (!map || !focusedPoint) return;
     map.flyTo({
       center: [focusedPoint[1], focusedPoint[0]],
-      zoom: 15.5,
-      pitch: is3D ? 58 : 0,
+      zoom: 16,
+      pitch: cameraModeRef.current === 'eye3d' ? 70 : 0,
       duration: 650,
     });
-  }, [focusedPoint, is3D]);
+  }, [focusedPoint]);
 
   return (
-    <div className="relative h-full min-h-[520px] w-full overflow-hidden bg-slate-200">
+    <div className="relative h-full min-h-[520px] w-full overflow-hidden bg-slate-900">
       <div ref={containerRef} className="h-full min-h-[520px] w-full" />
 
       {/* Top-Right Glassmorphic 3D HUD Controls */}
       <div className="absolute right-3 top-3 z-20 flex flex-wrap items-center justify-end gap-2">
-        {/* Hybrid Vector / Raster Style Switcher */}
+        {/* Map Style Switcher (Locked unless user selects) */}
         <div className="inline-flex items-center gap-1 rounded-xl border border-white/20 bg-slate-900/85 p-1 text-white shadow-lg backdrop-blur-md">
           <Layers className="ml-1.5 h-3.5 w-3.5 text-slate-300" />
           {(Object.keys(STYLES) as MapTheme[]).map((key) => (
@@ -672,20 +714,35 @@ export function TransitMap3D({
           ))}
         </div>
 
-        {/* 2D / 3D Tilt Toggle */}
-        <button
-          type="button"
-          onClick={() => setIs3D((v) => !v)}
-          title="Toggle 2D top-down vs 3D isometric city tilt"
-          className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-lg backdrop-blur-md transition ${
-            is3D
-              ? 'border-indigo-400/50 bg-indigo-600/90 text-white'
-              : 'border-white/20 bg-slate-900/85 text-slate-200 hover:bg-slate-800'
-          }`}
-        >
-          <Box className="h-3.5 w-3.5" />
-          <span>{is3D ? '3D Tilt' : '2D Flat'}</span>
-        </button>
+        {/* Camera Perspective Switcher: Eye-Level 3D vs 2D Top-Down */}
+        <div className="inline-flex items-center gap-1 rounded-xl border border-white/20 bg-slate-900/85 p-1 text-white shadow-lg backdrop-blur-md">
+          <button
+            type="button"
+            onClick={() => handleCameraPreset('eye3d')}
+            title="Low-angle Eye-Level 3D street perspective (pitch 72°, zoom 16)"
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+              cameraMode === 'eye3d'
+                ? 'bg-gradient-to-r from-indigo-500 to-cyan-500 text-white shadow-xs'
+                : 'text-slate-300 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <Eye className="h-3.5 w-3.5" />
+            <span>Eye-Level 3D</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleCameraPreset('top2d')}
+            title="Top-down 2D map view (pitch 0°)"
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+              cameraMode === 'top2d'
+                ? 'bg-slate-700 text-white shadow-xs'
+                : 'text-slate-300 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <Box className="h-3.5 w-3.5" />
+            <span>2D Top-Down</span>
+          </button>
+        </div>
 
         {/* Set Location Mode */}
         <button
@@ -716,17 +773,10 @@ export function TransitMap3D({
         </button>
       </div>
 
-      {/* Auto-Fallback Notification */}
-      {fallbackNotice && (
-        <div className="pointer-events-none absolute left-1/2 top-14 z-20 -translate-x-1/2 rounded-full border border-slate-700 bg-slate-900/90 px-3.5 py-1 text-[11px] font-semibold text-slate-100 shadow-xl backdrop-blur-md">
-          Switched to OSM Raster tiles for reliable map display
-        </div>
-      )}
-
       {/* Set Location Active Banner */}
       {setLocationMode && (
-        <div className="pointer-events-none absolute left-1/2 top-24 z-20 -translate-x-1/2 rounded-full border border-blue-400/40 bg-blue-600/95 px-3.5 py-1 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
-          Click anywhere on the map to drop your blue pin
+        <div className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-full border border-blue-400/40 bg-blue-600/95 px-3.5 py-1 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
+          Click anywhere on the 3D map to drop your blue pin
         </div>
       )}
 
@@ -734,7 +784,7 @@ export function TransitMap3D({
       <div className="absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-3 rounded-xl border border-white/15 bg-slate-900/85 px-3 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg backdrop-blur-md">
         <span className="flex items-center gap-1.5">
           <Compass className="h-3.5 w-3.5 text-indigo-400" />
-          WebGL 3D
+          3D Buildings + Terrain
         </span>
         <span className="flex items-center gap-1.5">
           <span className="h-2.5 w-2.5 rounded-full bg-blue-500 ring-2 ring-white" />

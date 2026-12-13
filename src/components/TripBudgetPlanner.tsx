@@ -4,9 +4,9 @@ import {
   ArrowUpDown,
   Bike,
   Bus,
+  Calculator,
   Car,
-  ChevronDown,
-  ChevronUp,
+  CheckCircle2,
   Clock,
   IndianRupee,
   Leaf,
@@ -29,6 +29,8 @@ import type {
   TripModeId,
   TripModeOption,
 } from '../types/transit.ts';
+
+type PlannerSubMode = 'estimator' | 'advisor';
 
 interface TripBudgetPlannerProps {
   source: DataSource;
@@ -77,17 +79,46 @@ function badgeClass(badge: TripBadge): string {
   }
 }
 
+function buildAdvisorReason(result: TripBudgetResult, winner: TripModeOption): string {
+  const cap = result.maxBudgetInr;
+  const withinCount = result.modes.filter((m) => m.withinBudget && !m.warning).length;
+  if (cap !== null) {
+    if (winner.withinBudget) {
+      const savings = cap - winner.totalCostInr;
+      return `${winner.label} fits within your ₹${cap.toLocaleString(
+        'en-IN'
+      )} budget at ₹${winner.totalCostInr.toLocaleString(
+        'en-IN'
+      )} (saving ₹${savings.toLocaleString(
+        'en-IN'
+      )}) while delivering the fastest practical time (${formatDuration(
+        winner.durationMinutes
+      )}) across ${result.roadDistanceKm} km. ${withinCount} of 5 modes fit your budget.`;
+    }
+    return `All 5 modes exceed ₹${cap.toLocaleString('en-IN')} for this ${
+      result.roadDistanceKm
+    } km trip. ${winner.label} is the closest affordable option at ₹${winner.totalCostInr.toLocaleString(
+      'en-IN'
+    )}.`;
+  }
+  return `${winner.label} offers the best balance of cost (₹${winner.totalCostInr.toLocaleString(
+    'en-IN'
+  )}) and travel time (${formatDuration(winner.durationMinutes)}) across ${
+    result.roadDistanceKm
+  } km.`;
+}
+
 export function TripBudgetPlanner({
   source,
   onApiMeta,
   onModeSelected,
 }: TripBudgetPlannerProps) {
+  const [subMode, setSubMode] = useState<PlannerSubMode>('estimator');
   const [from, setFrom] = useState('Chennai Central');
   const [to, setTo] = useState('Bengaluru');
   const [budgetStr, setBudgetStr] = useState('1500');
 
-  // Vehicle Configurator State (Bike Petrol/EV + Car Petrol/Diesel/EV)
-  const [configOpen, setConfigOpen] = useState(false);
+  // Exact Vehicle Configurator State (Bike Petrol/EV + Car Petrol/Diesel/EV)
   const [bikeType, setBikeType] = useState<BikeFuelType>('petrol');
   const [bikeMileage, setBikeMileage] = useState(45);
   const [bikeRange, setBikeRange] = useState(110);
@@ -102,6 +133,7 @@ export function TripBudgetPlanner({
   const [evBatteryKwh, setEvBatteryKwh] = useState(40);
   const [evTariff, setEvTariff] = useState(8.5);
 
+  const [onlyWithinBudget, setOnlyWithinBudget] = useState(false);
   const [result, setResult] = useState<TripBudgetResult | null>(null);
   const [selectedMode, setSelectedMode] = useState<TripModeId | null>(null);
   const [loading, setLoading] = useState(false);
@@ -110,12 +142,14 @@ export function TripBudgetPlanner({
   const runBudgetEngine = async (
     origin = from,
     dest = to,
-    budgetText = budgetStr
+    budgetText = budgetStr,
+    includeBudgetCap = subMode === 'advisor'
   ) => {
     setLoading(true);
     setError(null);
     try {
-      const parsedBudget = budgetText.trim() ? Number(budgetText) : null;
+      const parsedBudget =
+        includeBudgetCap && budgetText.trim() ? Number(budgetText) : null;
       const res = await fetchTripBudget({
         from: origin,
         to: dest,
@@ -136,7 +170,7 @@ export function TripBudgetPlanner({
       if (!res.ok || !res.data) {
         setResult(null);
         onModeSelected(null);
-        setError(res.error || 'Could not compute multi-mode budget comparison.');
+        setError(res.error || 'Could not compute multi-mode comparison.');
         return;
       }
 
@@ -155,13 +189,18 @@ export function TripBudgetPlanner({
   };
 
   useEffect(() => {
-    runBudgetEngine('Chennai Central', 'Bengaluru', '1500');
+    runBudgetEngine('Chennai Central', 'Bengaluru', '1500', false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleSubModeSwitch = (next: PlannerSubMode) => {
+    setSubMode(next);
+    runBudgetEngine(from, to, budgetStr, next === 'advisor');
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    runBudgetEngine();
+    runBudgetEngine(from, to, budgetStr, subMode === 'advisor');
   };
 
   const handleSwap = () => {
@@ -171,10 +210,49 @@ export function TripBudgetPlanner({
 
   const activeModeObj =
     result?.modes.find((m) => m.mode === selectedMode) || null;
+  const recommendedObj =
+    result?.modes.find((m) => m.mode === result.recommendedMode) || null;
+
+  const displayedModes =
+    result?.modes.filter((m) =>
+      subMode === 'advisor' && onlyWithinBudget ? m.withinBudget : true
+    ) || [];
 
   return (
     <div className="flex h-full flex-col gap-3 overflow-y-auto pr-0.5">
-      {/* Inputs Card */}
+      {/* Two-Pill Sub-Switcher above Origin */}
+      <div
+        className="grid grid-cols-2 rounded-full border border-slate-200 bg-slate-100 p-1 shadow-inner"
+        role="group"
+        aria-label="Trip Planner Sub-Mode"
+      >
+        <button
+          type="button"
+          onClick={() => handleSubModeSwitch('estimator')}
+          className={`flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition-all ${
+            subMode === 'estimator'
+              ? 'bg-slate-900 text-white shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Sparkles className="h-3.5 w-3.5" />
+          <span>Trip Cost Estimator</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSubModeSwitch('advisor')}
+          className={`flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold transition-all ${
+            subMode === 'advisor'
+              ? 'bg-gradient-to-r from-indigo-600 to-emerald-600 text-white shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Calculator className="h-3.5 w-3.5" />
+          <span>Find Exact &amp; Budget Fit</span>
+        </button>
+      </div>
+
+      {/* Inputs & Exact Vehicle Configurator Card */}
       <form
         onSubmit={handleSubmit}
         className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3"
@@ -222,52 +300,48 @@ export function TripBudgetPlanner({
           </div>
         </div>
 
-        {/* Budget Cap + Vehicle Config Toggle */}
-        <div className="grid grid-cols-12 gap-2">
-          <div className="col-span-7">
-            <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Max Budget (₹ INR)
-            </label>
-            <div className="relative">
-              <Wallet className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-emerald-600" />
-              <input
-                type="number"
-                min={0}
-                value={budgetStr}
-                onChange={(e) => setBudgetStr(e.target.value)}
-                placeholder="Optional cap (e.g. 1500)"
-                className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-2.5 font-mono text-xs font-semibold text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-              />
-            </div>
-          </div>
-
-          <div className="col-span-5 flex items-end">
-            <button
-              type="button"
-              onClick={() => setConfigOpen((v) => !v)}
-              className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              <span className="flex items-center gap-1.5">
-                <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-600" />
-                Vehicles
+        {/* Advanced Sub-Mode: Exact Cost Calculator + Affordable Budget Advisor */}
+        {subMode === 'advisor' && (
+          <div className="space-y-2.5 rounded-xl border border-indigo-200/80 bg-white p-3 text-xs shadow-2xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-700">
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Exact Vehicle &amp; Budget Configurator
               </span>
-              {configOpen ? (
-                <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
-              )}
-            </button>
-          </div>
-        </div>
+              <label className="flex cursor-pointer items-center gap-1.5 text-[10px] font-semibold text-slate-600">
+                <input
+                  type="checkbox"
+                  checked={onlyWithinBudget}
+                  onChange={(e) => setOnlyWithinBudget(e.target.checked)}
+                  className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                Within budget only
+              </label>
+            </div>
 
-        {/* Collapsible Vehicle Profile Configurator */}
-        {configOpen && (
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3 text-xs">
-            {/* Two-Wheeler / Bike Petrol vs EV */}
+            {/* Affordable Budget Input */}
             <div>
+              <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Affordable Budget (₹ INR)
+              </label>
+              <div className="relative">
+                <Wallet className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-emerald-600" />
+                <input
+                  type="number"
+                  min={0}
+                  value={budgetStr}
+                  onChange={(e) => setBudgetStr(e.target.value)}
+                  placeholder="Enter max budget (e.g. 1500)"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-8 pr-2.5 font-mono text-xs font-bold text-slate-900 focus:border-emerald-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                />
+              </div>
+            </div>
+
+            {/* Bike Petrol / EV */}
+            <div className="border-t border-slate-100 pt-2">
               <div className="mb-1.5 flex items-center justify-between">
                 <span className="text-[10px] font-bold uppercase text-slate-500">
-                  Two-Wheeler / Bike
+                  Bike Powertrain
                 </span>
                 <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
                   {(['petrol', 'ev'] as BikeFuelType[]).map((bt) => (
@@ -467,12 +541,17 @@ export function TripBudgetPlanner({
           {loading ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              Comparing 5 Transport Modes...
+              Calculating All 5 Modes...
+            </>
+          ) : subMode === 'advisor' ? (
+            <>
+              <Calculator className="h-3.5 w-3.5" />
+              Compute Exact Cost &amp; Best Budget Fit
             </>
           ) : (
             <>
               <Sparkles className="h-3.5 w-3.5" />
-              Find Best Way Within Budget
+              Estimate Trip Costs
             </>
           )}
         </button>
@@ -488,7 +567,7 @@ export function TripBudgetPlanner({
               setFrom(p.from);
               setTo(p.to);
               setBudgetStr(p.budget);
-              runBudgetEngine(p.from, p.to, p.budget);
+              runBudgetEngine(p.from, p.to, p.budget, subMode === 'advisor');
             }}
             className="rounded-lg bg-slate-100 px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-200"
           >
@@ -500,6 +579,19 @@ export function TripBudgetPlanner({
       {error && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
           {error}
+        </div>
+      )}
+
+      {/* Budget Advisor Verdict Card (in Find Exact & Budget Fit mode) */}
+      {subMode === 'advisor' && result && recommendedObj && (
+        <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-50 to-cyan-50 p-3 text-xs text-slate-800 shadow-2xs">
+          <div className="mb-1 flex items-center gap-1.5 font-bold text-emerald-800">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            <span>Budget Advisor Recommendation: {recommendedObj.label}</span>
+          </div>
+          <p className="text-[11px] leading-relaxed text-slate-700">
+            {buildAdvisorReason(result, recommendedObj)}
+          </p>
         </div>
       )}
 
@@ -520,7 +612,7 @@ export function TripBudgetPlanner({
       {/* 5-Mode Comparison Cards */}
       {result && (
         <div className="space-y-2">
-          {result.modes.map((m) => {
+          {displayedModes.map((m) => {
             const active = selectedMode === m.mode;
             const budgetCap = result.maxBudgetInr;
             const pct = budgetCap ? Math.min(100, Math.round((m.totalCostInr / budgetCap) * 100)) : 0;
@@ -538,7 +630,7 @@ export function TripBudgetPlanner({
                     ? 'border-indigo-500 bg-indigo-50/60 ring-2 ring-indigo-500/20'
                     : m.withinBudget
                       ? 'border-slate-200 bg-white hover:border-slate-300'
-                      : 'border-slate-200/70 bg-slate-50/80 opacity-75 hover:opacity-100'
+                      : 'border-slate-200/70 bg-slate-50/80 opacity-70 hover:opacity-100'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -617,6 +709,12 @@ export function TripBudgetPlanner({
               </button>
             );
           })}
+
+          {displayedModes.length === 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-center text-xs text-amber-800">
+              No transport modes fit under ₹{budgetStr}. Uncheck &ldquo;Within budget only&rdquo; or raise your budget.
+            </div>
+          )}
         </div>
       )}
 
