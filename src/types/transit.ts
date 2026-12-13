@@ -8,6 +8,8 @@ export type AppMode = 'transit' | 'planner';
 
 export type TripModeId = 'bike' | 'car' | 'bus' | 'train' | 'flight';
 
+export type TripDirectionMode = 'oneway' | 'roundtrip';
+
 export type BikeFuelType = 'petrol' | 'ev';
 
 export type CarFuelType = 'petrol' | 'diesel' | 'ev';
@@ -149,10 +151,13 @@ export interface TripModeOption {
   label: string;
   subtitle: string;
   totalCostInr: number;
+  eachWayCostInr: number;
   minCostInr?: number;
   maxCostInr?: number;
   durationMinutes: number;
+  eachWayDurationMinutes: number;
   distanceKm: number;
+  eachWayDistanceKm: number;
   transfers: number;
   co2Kg: number;
   efficiencyLabel: string;
@@ -174,7 +179,9 @@ export interface TripModeOption {
 export interface TripBudgetResult {
   origin: { name: string; lat: number; lon: number };
   destination: { name: string; lat: number; lon: number };
+  tripType: TripDirectionMode;
   roadDistanceKm: number;
+  eachWayRoadDistanceKm: number;
   straightDistanceKm: number;
   maxBudgetInr: number | null;
   recommendedMode: TripModeId;

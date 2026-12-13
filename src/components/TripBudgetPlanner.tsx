@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUpDown,
   Bike,
   Bus,
@@ -26,6 +27,7 @@ import type {
   DataSource,
   TripBadge,
   TripBudgetResult,
+  TripDirectionMode,
   TripModeId,
   TripModeOption,
 } from '../types/transit.ts';
@@ -82,12 +84,13 @@ function badgeClass(badge: TripBadge): string {
 function buildAdvisorReason(result: TripBudgetResult, winner: TripModeOption): string {
   const cap = result.maxBudgetInr;
   const withinCount = result.modes.filter((m) => m.withinBudget && !m.warning).length;
+  const tripLabel = result.tripType === 'roundtrip' ? 'Up & Down round-trip' : 'Up Only one-way';
   if (cap !== null) {
     if (winner.withinBudget) {
       const savings = cap - winner.totalCostInr;
       return `${winner.label} fits within your ₹${cap.toLocaleString(
         'en-IN'
-      )} budget at ₹${winner.totalCostInr.toLocaleString(
+      )} budget for this ${tripLabel} at ₹${winner.totalCostInr.toLocaleString(
         'en-IN'
       )} (saving ₹${savings.toLocaleString(
         'en-IN'
@@ -97,7 +100,7 @@ function buildAdvisorReason(result: TripBudgetResult, winner: TripModeOption): s
     }
     return `All 5 modes exceed ₹${cap.toLocaleString('en-IN')} for this ${
       result.roadDistanceKm
-    } km trip. ${winner.label} is the closest affordable option at ₹${winner.totalCostInr.toLocaleString(
+    } km ${tripLabel}. ${winner.label} is the closest affordable option at ₹${winner.totalCostInr.toLocaleString(
       'en-IN'
     )}.`;
   }
@@ -105,7 +108,7 @@ function buildAdvisorReason(result: TripBudgetResult, winner: TripModeOption): s
     'en-IN'
   )}) and travel time (${formatDuration(winner.durationMinutes)}) across ${
     result.roadDistanceKm
-  } km.`;
+  } km (${tripLabel}).`;
 }
 
 export function TripBudgetPlanner({
@@ -114,6 +117,7 @@ export function TripBudgetPlanner({
   onModeSelected,
 }: TripBudgetPlannerProps) {
   const [subMode, setSubMode] = useState<PlannerSubMode>('estimator');
+  const [tripType, setTripType] = useState<TripDirectionMode>('roundtrip');
   const [from, setFrom] = useState('Chennai Central');
   const [to, setTo] = useState('Bengaluru');
   const [budgetStr, setBudgetStr] = useState('1500');
@@ -143,7 +147,8 @@ export function TripBudgetPlanner({
     origin = from,
     dest = to,
     budgetText = budgetStr,
-    includeBudgetCap = subMode === 'advisor'
+    includeBudgetCap = subMode === 'advisor',
+    nextTripType: TripDirectionMode = tripType
   ) => {
     setLoading(true);
     setError(null);
@@ -153,6 +158,7 @@ export function TripBudgetPlanner({
       const res = await fetchTripBudget({
         from: origin,
         to: dest,
+        tripType: nextTripType,
         budget: parsedBudget,
         bikeType,
         bikeMileage,
@@ -189,18 +195,23 @@ export function TripBudgetPlanner({
   };
 
   useEffect(() => {
-    runBudgetEngine('Chennai Central', 'Bengaluru', '1500', false);
+    runBudgetEngine('Chennai Central', 'Bengaluru', '1500', false, 'roundtrip');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleSubModeSwitch = (next: PlannerSubMode) => {
     setSubMode(next);
-    runBudgetEngine(from, to, budgetStr, next === 'advisor');
+    runBudgetEngine(from, to, budgetStr, next === 'advisor', tripType);
+  };
+
+  const handleTripTypeSwitch = (nextTripType: TripDirectionMode) => {
+    setTripType(nextTripType);
+    runBudgetEngine(from, to, budgetStr, subMode === 'advisor', nextTripType);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    runBudgetEngine(from, to, budgetStr, subMode === 'advisor');
+    runBudgetEngine(from, to, budgetStr, subMode === 'advisor', tripType);
   };
 
   const handleSwap = () => {
@@ -298,6 +309,38 @@ export function TripBudgetPlanner({
               placeholder="e.g. Bengaluru, Goa, Madurai, T. Nagar..."
             />
           </div>
+        </div>
+
+        {/* Prominent Up Only (One-Way) vs Up & Down (Round-Trip) Toggle */}
+        <div
+          className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-white p-1"
+          role="group"
+          aria-label="Trip Direction Type"
+        >
+          <button
+            type="button"
+            onClick={() => handleTripTypeSwitch('oneway')}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+              tripType === 'oneway'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <ArrowRight className="h-3.5 w-3.5" />
+            <span>Up Only (One-Way)</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleTripTypeSwitch('roundtrip')}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+              tripType === 'roundtrip'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <ArrowUpDown className="h-3.5 w-3.5 rotate-90" />
+            <span>Up &amp; Down (Round-Trip)</span>
+          </button>
         </div>
 
         {/* Advanced Sub-Mode: Exact Cost Calculator + Affordable Budget Advisor */}
@@ -600,11 +643,13 @@ export function TripBudgetPlanner({
         <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-100">
           <div className="min-w-0 truncate">
             <span className="font-semibold text-white">{result.origin.name}</span>
-            <span className="mx-1.5 text-slate-400">→</span>
+            <span className="mx-1.5 text-slate-400">
+              {result.tripType === 'roundtrip' ? '↔' : '→'}
+            </span>
             <span className="font-semibold text-white">{result.destination.name}</span>
           </div>
           <span className="ml-2 shrink-0 rounded-md bg-indigo-500/20 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-300">
-            {result.roadDistanceKm} km road
+            {result.roadDistanceKm} km {result.tripType === 'roundtrip' ? 'round-trip' : 'one-way'}
           </span>
         </div>
       )}
@@ -648,7 +693,11 @@ export function TripBudgetPlanner({
                     </div>
                     <div className="min-w-0">
                       <div className="truncate text-xs font-bold text-slate-900">{m.label}</div>
-                      <div className="truncate text-[11px] text-slate-500">{m.subtitle}</div>
+                      <div className="truncate text-[11px] text-slate-500">
+                        {result.tripType === 'roundtrip'
+                          ? `₹${m.eachWayCostInr.toLocaleString('en-IN')} each way • ${m.distanceKm} km round-trip`
+                          : m.subtitle}
+                      </div>
                     </div>
                   </div>
 
@@ -656,6 +705,9 @@ export function TripBudgetPlanner({
                     <div className="flex items-center justify-end font-mono text-sm font-extrabold text-slate-900">
                       <IndianRupee className="h-3.5 w-3.5" />
                       {m.totalCostInr.toLocaleString('en-IN')}
+                    </div>
+                    <div className="text-[9px] font-semibold uppercase tracking-wide text-indigo-600">
+                      {result.tripType === 'roundtrip' ? 'Total (Up & Down)' : 'Up Only'}
                     </div>
                     <div className="flex items-center justify-end gap-1 text-[11px] font-medium text-slate-500">
                       <Clock className="h-3 w-3" />

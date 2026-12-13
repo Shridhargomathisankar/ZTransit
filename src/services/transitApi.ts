@@ -122,6 +122,7 @@ export async function fetchPlaceSuggestions(params: {
 export async function fetchTripBudget(params: {
   from: string;
   to: string;
+  tripType: 'oneway' | 'roundtrip';
   budget?: number | null;
   bikeType: 'petrol' | 'ev';
   bikeMileage: number;
@@ -138,6 +139,7 @@ export async function fetchTripBudget(params: {
   const qs = new URLSearchParams({
     from: params.from,
     to: params.to,
+    tripType: params.tripType,
     bikeType: params.bikeType,
     bikeMileage: String(params.bikeMileage),
     bikeRange: String(params.bikeRange),

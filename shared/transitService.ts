@@ -16,6 +16,7 @@ import type {
   TransitRoute,
   TransitStop,
   TripBudgetResult,
+  TripDirectionMode,
   TripModeOption,
 } from '../src/types/transit.ts';
 
@@ -2126,6 +2127,7 @@ export async function getTripSuggestions(params: {
 export async function getTripBudget(params: {
   from: string;
   to: string;
+  tripType?: string;
   budget?: string;
   bikeType?: string;
   bikeMileage?: string;
@@ -2183,6 +2185,9 @@ export async function getTripBudget(params: {
     };
   }
 
+  const tripType: TripDirectionMode = params.tripType === 'oneway' ? 'oneway' : 'roundtrip';
+  const mult = tripType === 'roundtrip' ? 2 : 1;
+
   const straightDistanceKm = Math.max(
     0.5,
     +(haversineMeters(origin.lat, origin.lon, destination.lat, destination.lon) / 1000).toFixed(2)
@@ -2190,14 +2195,15 @@ export async function getTripBudget(params: {
 
   // Single OSRM road route fetch shared by Bike, Car & Bus
   const osrm = await fetchOsrmRoadGeometry([origin, destination]);
-  const roadDistanceKm =
+  const eachWayRoadDistanceKm =
     osrm.distanceMeters > 0
       ? +(osrm.distanceMeters / 1000).toFixed(2)
       : +(straightDistanceKm * 1.24).toFixed(2);
-  const baseDriveMin =
+  const roadDistanceKm = +(eachWayRoadDistanceKm * mult).toFixed(2);
+  const eachWayDriveMin =
     osrm.durationSeconds > 0
       ? Math.max(5, Math.round(osrm.durationSeconds / 60))
-      : Math.max(8, Math.round((roadDistanceKm / 42) * 60));
+      : Math.max(8, Math.round((eachWayRoadDistanceKm / 42) * 60));
 
   const maxBudgetRaw = params.budget !== undefined && params.budget !== '' ? Number(params.budget) : NaN;
   const maxBudgetInr = !Number.isNaN(maxBudgetRaw) && maxBudgetRaw > 0 ? maxBudgetRaw : null;
@@ -2221,109 +2227,130 @@ export async function getTripBudget(params: {
   ];
 
   // 1. Bike (Petrol vs EV Scooter/Bike)
-  let bikeCost = 0;
-  let bikeCo2Kg = 0;
+  let bikeEachWayCost = 0;
+  let bikeEachWayCo2Kg = 0;
   let bikeSubtitle = '';
   let bikeEfficiencyLabel = '';
   let bikeBreakdown: Array<{ label: string; value: string }> = [];
-  let bikeDuration = Math.max(5, Math.round(baseDriveMin * 0.92 + Math.floor(roadDistanceKm / 120) * 15));
+  const bikeEachWayDriveMin = Math.max(
+    5,
+    Math.round(eachWayDriveMin * 0.92 + Math.floor(eachWayRoadDistanceKm / 120) * 15)
+  );
+  let bikeDuration = bikeEachWayDriveMin * mult;
 
   if (bikeType === 'ev') {
     const kmPerKwh = +(bikeRange / bikeBatteryKwh).toFixed(2);
-    const kwhUsed = +(roadDistanceKm / kmPerKwh).toFixed(2);
+    const eachWayKwh = +(eachWayRoadDistanceKm / kmPerKwh).toFixed(2);
+    const totalKwh = +(eachWayKwh * mult).toFixed(2);
     const chargingStops = Math.max(0, Math.ceil(roadDistanceKm / bikeRange) - 1);
-    bikeCost = Math.max(3, Math.round(kwhUsed * evTariff));
-    bikeCo2Kg = +(kwhUsed * 0.71).toFixed(2);
+    const eachWayStops = Math.max(0, Math.ceil(eachWayRoadDistanceKm / bikeRange) - 1);
+    bikeEachWayCost = Math.max(3, Math.round(eachWayKwh * evTariff));
+    bikeEachWayCo2Kg = +(eachWayKwh * 0.71).toFixed(2);
     bikeSubtitle = `EV • ${bikeRange} km range`;
     bikeEfficiencyLabel = `EV • ${bikeRange} km range (${bikeBatteryKwh} kWh)`;
-    bikeDuration += chargingStops * 45;
+    bikeDuration = bikeEachWayDriveMin * mult + chargingStops * 45;
     bikeBreakdown = [
-      { label: 'Energy Used', value: `${kwhUsed} kWh` },
+      { label: 'Energy Used', value: `${totalKwh} kWh` },
       { label: 'Charging Stops', value: `${chargingStops} stop${chargingStops === 1 ? '' : 's'}` },
       { label: 'Tariff', value: `₹${evTariff.toFixed(2)}/kWh` },
-      { label: 'Road Distance', value: `${roadDistanceKm} km` },
+      { label: 'Total Distance', value: `${roadDistanceKm} km` },
+      ...(mult === 2 ? [{ label: 'Each-Way Stops', value: `${eachWayStops} stop(s)` }] : []),
     ];
   } else {
-    const bikeFuelLiters = +(roadDistanceKm / bikeMileage).toFixed(2);
-    bikeCost = Math.max(5, Math.round(bikeFuelLiters * petrolPrice));
-    bikeCo2Kg = +(bikeFuelLiters * 2.31).toFixed(2);
+    const eachWayFuelLiters = +(eachWayRoadDistanceKm / bikeMileage).toFixed(2);
+    const totalFuelLiters = +(eachWayFuelLiters * mult).toFixed(2);
+    bikeEachWayCost = Math.max(5, Math.round(eachWayFuelLiters * petrolPrice));
+    bikeEachWayCo2Kg = +(eachWayFuelLiters * 2.31).toFixed(2);
     bikeSubtitle = `Petrol • ${bikeMileage} km/L`;
     bikeEfficiencyLabel = `Petrol • ${bikeMileage} km/L`;
     bikeBreakdown = [
-      { label: 'Fuel Needed', value: `${bikeFuelLiters} L` },
+      { label: 'Fuel Needed', value: `${totalFuelLiters} L` },
       { label: 'Petrol Rate', value: `₹${petrolPrice.toFixed(2)}/L` },
-      { label: 'Road Distance', value: `${roadDistanceKm} km` },
+      { label: 'Total Distance', value: `${roadDistanceKm} km` },
     ];
   }
+  const bikeCost = bikeEachWayCost * mult;
 
   // 2. Car (Petrol / Diesel / EV)
-  let carCost = 0;
+  let carEachWayCost = 0;
   let carEfficiencyLabel = '';
-  let carCo2Kg = 0;
+  let carEachWayCo2Kg = 0;
   let carBreakdown: Array<{ label: string; value: string }> = [];
   if (carType === 'ev') {
     const kmPerKwh = +(evRangeKm / evBatteryKwh).toFixed(2);
-    const kwhUsed = +(roadDistanceKm / kmPerKwh).toFixed(2);
-    carCost = Math.max(5, Math.round(kwhUsed * evTariff));
+    const eachWayKwh = +(eachWayRoadDistanceKm / kmPerKwh).toFixed(2);
+    const totalKwh = +(eachWayKwh * mult).toFixed(2);
+    carEachWayCost = Math.max(5, Math.round(eachWayKwh * evTariff));
     carEfficiencyLabel = `${kmPerKwh} km/kWh (${evRangeKm} km / ${evBatteryKwh} kWh)`;
-    carCo2Kg = +(kwhUsed * 0.71).toFixed(2);
+    carEachWayCo2Kg = +(eachWayKwh * 0.71).toFixed(2);
     carBreakdown = [
-      { label: 'Energy Used', value: `${kwhUsed} kWh` },
+      { label: 'Energy Used', value: `${totalKwh} kWh` },
       { label: 'Tariff', value: `₹${evTariff.toFixed(2)}/kWh` },
-      { label: 'Range Share', value: `${Math.min(100, Math.round((roadDistanceKm / evRangeKm) * 100))}% pack` },
+      {
+        label: 'Each-Way Battery',
+        value: `${Math.min(100, Math.round((eachWayRoadDistanceKm / evRangeKm) * 100))}% pack`,
+      },
     ];
   } else {
     const fuelRate = carType === 'diesel' ? dieselPrice : petrolPrice;
-    const liters = +(roadDistanceKm / carMileage).toFixed(2);
-    carCost = Math.max(10, Math.round(liters * fuelRate));
+    const eachWayLiters = +(eachWayRoadDistanceKm / carMileage).toFixed(2);
+    const totalLiters = +(eachWayLiters * mult).toFixed(2);
+    const eachWayToll = eachWayRoadDistanceKm > 60 ? Math.round(eachWayRoadDistanceKm * 0.9) : 0;
+    carEachWayCost = Math.max(10, Math.round(eachWayLiters * fuelRate)) + eachWayToll;
     carEfficiencyLabel = `${carMileage} km/L (${carType === 'diesel' ? 'Diesel' : 'Petrol'})`;
-    carCo2Kg = +(liters * (carType === 'diesel' ? 2.68 : 2.31)).toFixed(2);
+    carEachWayCo2Kg = +(eachWayLiters * (carType === 'diesel' ? 2.68 : 2.31)).toFixed(2);
     carBreakdown = [
-      { label: 'Fuel Needed', value: `${liters} L` },
+      { label: 'Fuel Needed', value: `${totalLiters} L` },
       { label: `${carType === 'diesel' ? 'Diesel' : 'Petrol'} Rate`, value: `₹${fuelRate.toFixed(2)}/L` },
-      { label: 'Toll Est.', value: roadDistanceKm > 60 ? `₹${Math.round(roadDistanceKm * 0.9)}` : '₹0 (Urban)' },
+      { label: 'Toll Est.', value: eachWayToll > 0 ? `₹${eachWayToll * mult}` : '₹0 (Urban)' },
     ];
-    if (roadDistanceKm > 60) {
-      carCost += Math.round(roadDistanceKm * 0.9);
-    }
   }
+  const carCost = carEachWayCost * mult;
 
   // 3. Public Bus (MTC / Intercity)
-  const isUrbanBus = roadDistanceKm <= 42;
-  const busTransfers = isUrbanBus
-    ? roadDistanceKm > 18
+  const isUrbanBus = eachWayRoadDistanceKm <= 42;
+  const eachWayBusTransfers = isUrbanBus
+    ? eachWayRoadDistanceKm > 18
       ? 1
       : 0
-    : Math.max(1, Math.floor(roadDistanceKm / 260));
-  const busWaitMin = isUrbanBus ? 8 + busTransfers * 8 : 20;
-  const busCost = isUrbanBus
-    ? Math.min(65, Math.max(10, Math.round(8 + roadDistanceKm * 1.45)))
-    : Math.round(40 + roadDistanceKm * 1.35);
-  const busDuration = Math.round(baseDriveMin * 1.35) + busWaitMin;
+    : Math.max(1, Math.floor(eachWayRoadDistanceKm / 260));
+  const busWaitMin = isUrbanBus ? 8 + eachWayBusTransfers * 8 : 20;
+  const busEachWayCost = isUrbanBus
+    ? Math.min(65, Math.max(10, Math.round(8 + eachWayRoadDistanceKm * 1.45)))
+    : Math.round(40 + eachWayRoadDistanceKm * 1.35);
+  const busEachWayDuration = Math.round(eachWayDriveMin * 1.35) + busWaitMin;
+  const busCost = busEachWayCost * mult;
 
   // 4. Train
   const originRail = findNearestHub(RAIL_STOPS_OR_FALLBACK(), origin.lat, origin.lon);
   const destRail = findNearestHub(RAIL_STOPS_OR_FALLBACK(), destination.lat, destination.lon);
-  const railDistKm = Math.max(4, +(straightDistanceKm * 1.15).toFixed(1));
-  const tier2S = Math.max(10, Math.round(10 + railDistKm * 0.36));
-  const tierSL = Math.max(145, Math.round(85 + railDistKm * 0.62));
-  const tierCC = Math.max(265, Math.round(180 + railDistKm * 1.42));
-  const tier3A = Math.max(505, Math.round(350 + railDistKm * 1.92));
-  const trainCost = railDistKm < 100 ? tier2S : tierSL;
-  const trainDuration = Math.max(18, Math.round((railDistKm / 62) * 60) + 18);
+  const eachWayRailDistKm = Math.max(4, +(straightDistanceKm * 1.15).toFixed(1));
+  const railDistKm = +(eachWayRailDistKm * mult).toFixed(1);
+  const tier2S = Math.max(10, Math.round(10 + eachWayRailDistKm * 0.36));
+  const tierSL = Math.max(145, Math.round(85 + eachWayRailDistKm * 0.62));
+  const tierCC = Math.max(265, Math.round(180 + eachWayRailDistKm * 1.42));
+  const tier3A = Math.max(505, Math.round(350 + eachWayRailDistKm * 1.92));
+  const trainEachWayCost = eachWayRailDistKm < 100 ? tier2S : tierSL;
+  const trainCost = trainEachWayCost * mult;
+  const trainEachWayDuration = Math.max(18, Math.round((eachWayRailDistKm / 62) * 60) + 18);
   const trainPoly = buildRailPolyline(origin, originRail, destRail, destination);
 
   // 5. Flight
   const originAirport = findNearestHub(AIRPORTS, origin.lat, origin.lon);
   const destAirport = findNearestHub(AIRPORTS, destination.lat, destination.lon);
-  const airDistKm = Math.max(
+  const eachWayAirKm = Math.max(
     1,
     +(haversineMeters(originAirport.lat, originAirport.lon, destAirport.lat, destAirport.lon) / 1000).toFixed(1)
   );
-  const flightEconomy = Math.round(2350 + Math.max(airDistKm, straightDistanceKm) * 3.85);
-  const flightFlexi = Math.round(flightEconomy * 1.45);
+  const eachWayFlightBasisKm = Math.max(eachWayAirKm, straightDistanceKm);
+  const flightEachWayEconomy = Math.round(2350 + eachWayFlightBasisKm * 3.85);
+  const flightEachWayFlexi = Math.round(flightEachWayEconomy * 1.45);
+  const flightCost = flightEachWayEconomy * mult;
   const isShortFlight = straightDistanceKm < 250;
-  const flightDuration = Math.max(45, Math.round((Math.max(airDistKm, straightDistanceKm) / 720) * 60) + 110);
+  const flightEachWayDuration = Math.max(
+    45,
+    Math.round((eachWayFlightBasisKm / 720) * 60) + 110
+  );
   const flightArc = buildFlightArc(originAirport, destAirport);
 
   const rawModes: TripModeOption[] = [
@@ -2332,15 +2359,21 @@ export async function getTripBudget(params: {
       label: bikeType === 'ev' ? 'Two-Wheeler (EV Scooter)' : 'Two-Wheeler / Bike',
       subtitle: bikeSubtitle,
       totalCostInr: bikeCost,
+      eachWayCostInr: bikeEachWayCost,
       durationMinutes: bikeDuration,
+      eachWayDurationMinutes: bikeEachWayDriveMin,
       distanceKm: roadDistanceKm,
+      eachWayDistanceKm: eachWayRoadDistanceKm,
       transfers: 0,
-      co2Kg: bikeCo2Kg,
+      co2Kg: +(bikeEachWayCo2Kg * mult).toFixed(2),
       efficiencyLabel: bikeEfficiencyLabel,
       withinBudget: maxBudgetInr === null || bikeCost <= maxBudgetInr,
       overBudgetByInr: maxBudgetInr !== null ? Math.max(0, bikeCost - maxBudgetInr) : 0,
       badges: [],
-      breakdown: bikeBreakdown,
+      breakdown: [
+        ...bikeBreakdown,
+        ...(mult === 2 ? [{ label: 'Each-Way Cost', value: `₹${bikeEachWayCost}` }] : []),
+      ],
       geometry: osrm.polyline,
       waypoints: waypointsBase,
     },
@@ -2349,26 +2382,35 @@ export async function getTripBudget(params: {
       label: `Car (${carType === 'ev' ? 'Electric EV' : carType === 'diesel' ? 'Diesel' : 'Petrol'})`,
       subtitle: carEfficiencyLabel,
       totalCostInr: carCost,
-      durationMinutes: baseDriveMin,
+      eachWayCostInr: carEachWayCost,
+      durationMinutes: eachWayDriveMin * mult,
+      eachWayDurationMinutes: eachWayDriveMin,
       distanceKm: roadDistanceKm,
+      eachWayDistanceKm: eachWayRoadDistanceKm,
       transfers: 0,
-      co2Kg: carCo2Kg,
+      co2Kg: +(carEachWayCo2Kg * mult).toFixed(2),
       efficiencyLabel: carEfficiencyLabel,
       withinBudget: maxBudgetInr === null || carCost <= maxBudgetInr,
       overBudgetByInr: maxBudgetInr !== null ? Math.max(0, carCost - maxBudgetInr) : 0,
       badges: [],
-      breakdown: carBreakdown,
+      breakdown: [
+        ...carBreakdown,
+        ...(mult === 2 ? [{ label: 'Each-Way Cost', value: `₹${carEachWayCost}` }] : []),
+      ],
       geometry: osrm.polyline,
       waypoints: waypointsBase,
     },
     {
       mode: 'bus',
       label: isUrbanBus ? 'Public Bus (MTC)' : 'Intercity Express Bus',
-      subtitle: `${busTransfers} transfer${busTransfers === 1 ? '' : 's'} · ~${busWaitMin}m wait`,
+      subtitle: `${eachWayBusTransfers} transfer${eachWayBusTransfers === 1 ? '' : 's'} each way · ~${busWaitMin}m wait`,
       totalCostInr: busCost,
-      durationMinutes: busDuration,
+      eachWayCostInr: busEachWayCost,
+      durationMinutes: busEachWayDuration * mult,
+      eachWayDurationMinutes: busEachWayDuration,
       distanceKm: roadDistanceKm,
-      transfers: busTransfers,
+      eachWayDistanceKm: eachWayRoadDistanceKm,
+      transfers: eachWayBusTransfers * mult,
       co2Kg: +(roadDistanceKm * 0.042).toFixed(2),
       efficiencyLabel: isUrbanBus ? 'MTC Fare Slab' : 'TNSTC/SETC Express',
       withinBudget: maxBudgetInr === null || busCost <= maxBudgetInr,
@@ -2376,37 +2418,45 @@ export async function getTripBudget(params: {
       badges: [],
       breakdown: [
         { label: 'Fare Slab', value: isUrbanBus ? 'MTC Stage-Based' : 'Express ₹1.35/km' },
-        { label: 'Buses / Hops', value: `${busTransfers + 1} bus${busTransfers > 0 ? 'es' : ''}` },
-        { label: 'Wait Headway', value: `~${busWaitMin} min` },
+        {
+          label: 'Buses / Hops',
+          value: `${(eachWayBusTransfers + 1) * mult} ride${mult === 2 || eachWayBusTransfers > 0 ? 's' : ''}`,
+        },
+        { label: 'Wait Headway', value: `~${busWaitMin} min/way` },
+        ...(mult === 2 ? [{ label: 'Each-Way Cost', value: `₹${busEachWayCost}` }] : []),
       ],
       geometry: osrm.polyline,
       waypoints: waypointsBase,
     },
     {
       mode: 'train',
-      label: railDistKm < 100 ? 'Suburban / Rail' : 'Indian Railways Express',
-      subtitle: `${originRail.name.split(' (')[0]} → ${destRail.name.split(' (')[0]}`,
+      label: eachWayRailDistKm < 100 ? 'Suburban / Rail' : 'Indian Railways Express',
+      subtitle: `${originRail.name.split(' (')[0]} ↔ ${destRail.name.split(' (')[0]}`,
       totalCostInr: trainCost,
-      minCostInr: tier2S,
-      maxCostInr: tier3A,
-      durationMinutes: trainDuration,
+      eachWayCostInr: trainEachWayCost,
+      minCostInr: tier2S * mult,
+      maxCostInr: tier3A * mult,
+      durationMinutes: trainEachWayDuration * mult,
+      eachWayDurationMinutes: trainEachWayDuration,
       distanceKm: railDistKm,
-      transfers: 1,
+      eachWayDistanceKm: eachWayRailDistKm,
+      transfers: mult,
       co2Kg: +(railDistKm * 0.028).toFixed(2),
-      efficiencyLabel: railDistKm < 100 ? '2S / EMU' : 'Sleeper / 3A',
+      efficiencyLabel: eachWayRailDistKm < 100 ? '2S / EMU' : 'Sleeper / 3A',
       withinBudget: maxBudgetInr === null || trainCost <= maxBudgetInr,
       overBudgetByInr: maxBudgetInr !== null ? Math.max(0, trainCost - maxBudgetInr) : 0,
       badges: [],
       fareTiers: [
-        { tier: 'General / 2S', priceInr: tier2S, note: 'Unreserved / Second Sitting' },
-        { tier: 'Sleeper (SL)', priceInr: tierSL, note: 'Reserved Non-AC' },
-        { tier: 'AC Chair Car (CC)', priceInr: tierCC, note: 'Day Express AC' },
-        { tier: 'AC 3-Tier (3A)', priceInr: tier3A, note: 'Overnight AC Berth' },
+        { tier: 'General / 2S', priceInr: tier2S * mult, note: mult === 2 ? `₹${tier2S} each way` : 'Unreserved / 2S' },
+        { tier: 'Sleeper (SL)', priceInr: tierSL * mult, note: mult === 2 ? `₹${tierSL} each way` : 'Reserved Non-AC' },
+        { tier: 'AC Chair Car (CC)', priceInr: tierCC * mult, note: mult === 2 ? `₹${tierCC} each way` : 'Day Express AC' },
+        { tier: 'AC 3-Tier (3A)', priceInr: tier3A * mult, note: mult === 2 ? `₹${tier3A} each way` : 'Overnight AC Berth' },
       ],
       breakdown: [
         { label: 'Origin Station', value: originRail.name },
         { label: 'Dest Station', value: destRail.name },
-        { label: '2S / SL / 3A', value: `₹${tier2S} / ₹${tierSL} / ₹${tier3A}` },
+        { label: '2S / SL / 3A', value: `₹${tier2S * mult} / ₹${tierSL * mult} / ₹${tier3A * mult}` },
+        ...(mult === 2 ? [{ label: 'Each-Way Fare', value: `₹${trainEachWayCost}` }] : []),
       ],
       geometry: trainPoly,
       waypoints: [
@@ -2419,27 +2469,42 @@ export async function getTripBudget(params: {
     {
       mode: 'flight',
       label: 'Flight (Air)',
-      subtitle: `${originAirport.code} → ${destAirport.code} · +110m airport buffer`,
-      totalCostInr: flightEconomy,
-      minCostInr: flightEconomy,
-      maxCostInr: flightFlexi,
-      durationMinutes: flightDuration,
-      distanceKm: Math.max(airDistKm, straightDistanceKm),
-      transfers: 2,
-      co2Kg: +(Math.max(airDistKm, straightDistanceKm) * 0.145).toFixed(2),
+      subtitle: `${originAirport.code} ↔ ${destAirport.code} · +110m airport buffer/way`,
+      totalCostInr: flightCost,
+      eachWayCostInr: flightEachWayEconomy,
+      minCostInr: flightEachWayEconomy * mult,
+      maxCostInr: flightEachWayFlexi * mult,
+      durationMinutes: flightEachWayDuration * mult,
+      eachWayDurationMinutes: flightEachWayDuration,
+      distanceKm: +(eachWayFlightBasisKm * mult).toFixed(1),
+      eachWayDistanceKm: eachWayFlightBasisKm,
+      transfers: 2 * mult,
+      co2Kg: +(eachWayFlightBasisKm * mult * 0.145).toFixed(2),
       efficiencyLabel: 'Economy / Flexi',
-      withinBudget: maxBudgetInr === null || flightEconomy <= maxBudgetInr,
-      overBudgetByInr: maxBudgetInr !== null ? Math.max(0, flightEconomy - maxBudgetInr) : 0,
+      withinBudget: maxBudgetInr === null || flightCost <= maxBudgetInr,
+      overBudgetByInr: maxBudgetInr !== null ? Math.max(0, flightCost - maxBudgetInr) : 0,
       badges: [],
       warning: isShortFlight ? 'Not Recommended for Short Distance (< 250 km)' : undefined,
       fareTiers: [
-        { tier: 'Economy Saver', priceInr: flightEconomy, note: 'Standard cabin bag' },
-        { tier: 'Flexi Plus', priceInr: flightFlexi, note: 'Free reschedule + seat' },
+        {
+          tier: 'Economy Saver',
+          priceInr: flightEachWayEconomy * mult,
+          note: mult === 2 ? `₹${flightEachWayEconomy} each way` : 'Standard cabin bag',
+        },
+        {
+          tier: 'Flexi Plus',
+          priceInr: flightEachWayFlexi * mult,
+          note: mult === 2 ? `₹${flightEachWayFlexi} each way` : 'Free reschedule + seat',
+        },
       ],
       breakdown: [
-        { label: 'Airports', value: `${originAirport.code} → ${destAirport.code}` },
-        { label: 'Economy Range', value: `₹${flightEconomy} – ₹${flightFlexi}` },
-        { label: 'Security + Transfer', value: '~110 min buffer' },
+        { label: 'Airports', value: `${originAirport.code} ↔ ${destAirport.code}` },
+        {
+          label: 'Economy Range',
+          value: `₹${flightEachWayEconomy * mult} – ₹${flightEachWayFlexi * mult}`,
+        },
+        { label: 'Security + Transfer', value: `~${110 * mult} min buffer` },
+        ...(mult === 2 ? [{ label: 'Each-Way Saver', value: `₹${flightEachWayEconomy}` }] : []),
       ],
       geometry: flightArc,
       waypoints: [
@@ -2479,7 +2544,9 @@ export async function getTripBudget(params: {
     data: {
       origin,
       destination,
+      tripType,
       roadDistanceKm,
+      eachWayRoadDistanceKm,
       straightDistanceKm,
       maxBudgetInr,
       recommendedMode: bestFit.mode,
@@ -2487,7 +2554,7 @@ export async function getTripBudget(params: {
     },
     meta: {
       ...osrm.meta,
-      note: `Computed 5-mode trip budget (${roadDistanceKm} km road / ${straightDistanceKm} km direct) via OSRM + Photon.`,
+      note: `Computed 5-mode ${tripType === 'roundtrip' ? 'Up & Down (Round-Trip)' : 'Up Only (One-Way)'} trip budget (${roadDistanceKm} km road) via OSRM + Photon.`,
     },
   };
 }
@@ -2630,6 +2697,7 @@ export async function dispatchTransitRequest(
     const res = await getTripBudget({
       from: query.from || '',
       to: query.to || '',
+      tripType: query.tripType,
       budget: query.budget,
       bikeType: query.bikeType,
       bikeMileage: query.bikeMileage,

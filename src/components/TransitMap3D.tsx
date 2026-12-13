@@ -199,15 +199,16 @@ export function TransitMap3D({
       }
     }
 
-    // 2. Mapterhorn Terrarium 3D DEM Terrain + Sky Horizon
+    // 2. AWS Terrarium 3D DEM Terrain (capped at maxzoom 14 to avoid 404s) + Sky Horizon
     if (isVector) {
       try {
         if (!map.getSource(TERRAIN_SOURCE_ID)) {
           map.addSource(TERRAIN_SOURCE_ID, {
             type: 'raster-dem',
-            url: 'https://tiles.mapterhorn.com/tilejson.json',
+            tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
             encoding: 'terrarium',
-            tileSize: 512,
+            tileSize: 256,
+            maxzoom: 14,
           });
         }
         map.setTerrain(
@@ -310,7 +311,7 @@ export function TransitMap3D({
       style: STYLES.liberty.style,
       center: [center[1], center[0]],
       zoom: 13.5,
-      pitch: 64,
+      pitch: 60,
       bearing: -20,
       maxPitch: 85,
     });
