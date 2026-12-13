@@ -5,10 +5,12 @@ import type {
   JourneyOption,
   LiveVehicle,
   PlaceSuggestion,
+  ReverseGeocodeResult,
   RouteDetails,
   StopArrival,
   TransitRoute,
   TransitStop,
+  TripBudgetResult,
 } from '../types/transit.ts';
 
 async function requestApi<T>(path: string): Promise<ApiResponse<T>> {
@@ -113,4 +115,46 @@ export async function fetchPlaceSuggestions(params: {
     signal: params.signal,
   });
   return (await response.json()) as ApiResponse<PlaceSuggestion[]>;
+}
+
+export async function fetchTripBudget(params: {
+  from: string;
+  to: string;
+  budget?: number | null;
+  bikeMileage: number;
+  petrolPrice: number;
+  dieselPrice: number;
+  carType: 'petrol' | 'diesel' | 'ev';
+  carMileage: number;
+  evRangeKm: number;
+  evBatteryKwh: number;
+  evTariff: number;
+}): Promise<ApiResponse<TripBudgetResult | null>> {
+  const qs = new URLSearchParams({
+    from: params.from,
+    to: params.to,
+    bikeMileage: String(params.bikeMileage),
+    petrolPrice: String(params.petrolPrice),
+    dieselPrice: String(params.dieselPrice),
+    carType: params.carType,
+    carMileage: String(params.carMileage),
+    evRangeKm: String(params.evRangeKm),
+    evBatteryKwh: String(params.evBatteryKwh),
+    evTariff: String(params.evTariff),
+  });
+  if (params.budget !== undefined && params.budget !== null && params.budget > 0) {
+    qs.set('budget', String(params.budget));
+  }
+  return requestApi<TripBudgetResult | null>(`/api/trip-budget?${qs.toString()}`);
+}
+
+export async function fetchReverseGeocode(params: {
+  lat: number;
+  lon: number;
+}): Promise<ApiResponse<ReverseGeocodeResult>> {
+  const qs = new URLSearchParams({
+    lat: String(params.lat),
+    lon: String(params.lon),
+  });
+  return requestApi<ReverseGeocodeResult>(`/api/reverse-geocode?${qs.toString()}`);
 }

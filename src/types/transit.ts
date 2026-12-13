@@ -2,7 +2,11 @@ export type DataSource = 'chennai' | 'tfl';
 
 export type AuthStatus = 'authenticated' | 'anonymous' | 'missing_key' | 'error';
 
-export type ActiveTab = 'routes' | 'stops' | 'journey' | 'live';
+export type ActiveTab = 'routes' | 'stops' | 'journey' | 'budget' | 'live';
+
+export type TripModeId = 'bike' | 'car' | 'bus' | 'train' | 'flight';
+
+export type CarFuelType = 'petrol' | 'diesel' | 'ev';
 
 export interface ApiMeta {
   provider: DataSource;
@@ -52,7 +56,7 @@ export interface RouteDetails {
   routeName: string;
   direction: 'outbound' | 'inbound';
   stops: TransitStop[];
-  /** Array of polylines, each point in [lat, lon] order for Leaflet */
+  /** Array of polylines, each point in [lat, lon] order */
   geometry: [number, number][][];
 }
 
@@ -132,4 +136,52 @@ export interface PlaceSuggestion {
   kind: 'stop' | 'place';
   lat?: number;
   lon?: number;
+}
+
+export type TripBadge = 'BEST BUDGET FIT' | 'CHEAPEST' | 'FASTEST';
+
+export interface TripModeOption {
+  mode: TripModeId;
+  label: string;
+  subtitle: string;
+  totalCostInr: number;
+  minCostInr?: number;
+  maxCostInr?: number;
+  durationMinutes: number;
+  distanceKm: number;
+  transfers: number;
+  co2Kg: number;
+  efficiencyLabel: string;
+  withinBudget: boolean;
+  overBudgetByInr: number;
+  badges: TripBadge[];
+  warning?: string;
+  breakdown: Array<{ label: string; value: string }>;
+  fareTiers?: Array<{ tier: string; priceInr: number; note?: string }>;
+  geometry: [number, number][];
+  waypoints: Array<{
+    name: string;
+    lat: number;
+    lon: number;
+    role: 'origin' | 'hub' | 'destination';
+  }>;
+}
+
+export interface TripBudgetResult {
+  origin: { name: string; lat: number; lon: number };
+  destination: { name: string; lat: number; lon: number };
+  roadDistanceKm: number;
+  straightDistanceKm: number;
+  maxBudgetInr: number | null;
+  recommendedMode: TripModeId;
+  modes: TripModeOption[];
+}
+
+export interface ReverseGeocodeResult {
+  displayName: string;
+  areaName: string;
+  city?: string;
+  lat: number;
+  lon: number;
+  provider: 'photon' | 'nominatim' | 'fallback';
 }

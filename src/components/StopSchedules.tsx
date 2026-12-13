@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Clock, Loader2, LocateFixed, MapPin, RefreshCw } from 'lucide-react';
+import {
+  AlertCircle,
+  Clock,
+  Loader2,
+  LocateFixed,
+  MapPin,
+  RefreshCw,
+  ShieldCheck,
+} from 'lucide-react';
 import { fetchStopArrivals, fetchStops } from '../services/transitApi.ts';
 import { PlaceAutocomplete } from './PlaceAutocomplete.tsx';
 import type {
@@ -14,8 +22,11 @@ interface StopSchedulesProps {
   source: DataSource;
   preselectedStop?: TransitStop | null;
   userLocation: [number, number] | null;
+  userAreaLabel: string | null;
+  userAccuracyMeters: number | null;
+  isManualPin: boolean;
   locating: boolean;
-  locationNote: string | null;
+  diagnosticToast: string | null;
   onUseCurrentLocation: () => void;
   onApiMeta: (meta: ApiMeta) => void;
   onStopsLoaded: (stops: TransitStop[]) => void;
@@ -26,8 +37,11 @@ export function StopSchedules({
   source,
   preselectedStop,
   userLocation,
+  userAreaLabel,
+  userAccuracyMeters,
+  isManualPin,
   locating,
-  locationNote,
+  diagnosticToast,
   onUseCurrentLocation,
   onApiMeta,
   onStopsLoaded,
@@ -112,7 +126,7 @@ export function StopSchedules({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, preselectedStop?.id]);
 
-  // Reload nearest stops whenever userLocation updates (from GPS, drag, or map click)
+  // Reload nearest stops whenever userLocation updates
   useEffect(() => {
     if (!userLocation) return;
     setQuery('');
@@ -143,7 +157,7 @@ export function StopSchedules({
 
   return (
     <div className="flex h-full flex-col gap-3">
-      {/* Prominent Use My Current Location CTA */}
+      {/* High-Accuracy GPS CTA */}
       <button
         type="button"
         onClick={onUseCurrentLocation}
@@ -155,12 +169,40 @@ export function StopSchedules({
         ) : (
           <LocateFixed className="h-4 w-4" />
         )}
-        <span>{locating ? 'Detecting Current GPS Location...' : 'Use My Current Location'}</span>
+        <span>
+          {locating
+            ? 'Refining High-Accuracy GPS Lock...'
+            : 'Use My Current Location'}
+        </span>
       </button>
 
-      {locationNote && (
-        <div className="rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-[11px] font-medium text-blue-800">
-          {locationNote}
+      {/* Reverse-Geocoded Location & Accuracy Badge */}
+      {userLocation && (
+        <div className="space-y-1 rounded-xl border border-blue-200 bg-blue-50/80 px-3 py-2 text-[11px] text-blue-900">
+          <div className="flex items-center justify-between gap-2">
+            <span className="truncate font-semibold">
+              {userAreaLabel || `${userLocation[0].toFixed(4)}, ${userLocation[1].toFixed(4)}`}
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+              <ShieldCheck className="h-3 w-3" />
+              {isManualPin
+                ? 'Manual Pin'
+                : userAccuracyMeters !== null
+                  ? `GPS Locked • ±${userAccuracyMeters}m`
+                  : 'Default Hub'}
+            </span>
+          </div>
+          <p className="text-[10px] text-blue-700">
+            Location detected — drag the blue pin or click the map to fine-tune your exact spot.
+          </p>
+        </div>
+      )}
+
+      {/* Diagnostic Toast if Coarse IP or Permission Issue */}
+      {diagnosticToast && (
+        <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+          <span>{diagnosticToast}</span>
         </div>
       )}
 

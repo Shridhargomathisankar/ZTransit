@@ -2,16 +2,20 @@ import type {
   ApiMeta,
   ApiResponse,
   AuthStatus,
+  CarFuelType,
   DataSource,
   HealthStatus,
   JourneyLeg,
   JourneyOption,
   LiveVehicle,
   PlaceSuggestion,
+  ReverseGeocodeResult,
   RouteDetails,
   StopArrival,
   TransitRoute,
   TransitStop,
+  TripBudgetResult,
+  TripModeOption,
 } from '../src/types/transit.ts';
 
 const TFL_BASE_URL = 'https://api.tfl.gov.uk';
@@ -1698,6 +1702,7 @@ export async function getPlaceSuggestions(params: {
           district?: string;
           city?: string;
           state?: string;
+          country?: string;
         };
       }>;
     };
@@ -1707,18 +1712,19 @@ export async function getPlaceSuggestions(params: {
       const pair = parseCoordsPair(feat.geometry?.coordinates);
       if (!pair) continue;
       const [lon, lat] = pair;
-      if (lat < 12.5 || lat > 13.5 || lon < 79.8 || lon > 80.5) continue;
       const props = feat.properties || {};
+      const inChennai = lat >= 12.5 && lat <= 13.5 && lon >= 79.8 && lon <= 80.5;
+      if (!inChennai && props.country !== 'India') continue;
       const label = props.name || props.street || props.district || query;
       if (stopSuggestions.some((s) => s.label.toLowerCase() === label.toLowerCase())) continue;
       if (photonSuggestions.some((s) => s.label.toLowerCase() === label.toLowerCase())) continue;
-      const parts = [props.street, props.district, props.city || 'Chennai'].filter(
+      const parts = [props.street, props.district, props.city, props.state].filter(
         (v, i, arr) => v && v !== label && arr.indexOf(v) === i
       );
       photonSuggestions.push({
         id: `osm-${props.osm_id || `${lat}-${lon}`}`,
         label,
-        sublabel: parts.join(', ') || 'Chennai, Tamil Nadu',
+        sublabel: parts.join(', ') || 'Tamil Nadu, India',
         kind: 'place',
         lat,
         lon,
@@ -1764,6 +1770,632 @@ export async function getPlaceSuggestions(params: {
   return { ok: true, data: suggestions, meta: ext.meta };
 }
 
+const RAIL_STATIONS = [
+  { name: 'Chennai Central (MAS)', lat: 13.0827, lon: 80.2750 },
+  { name: 'Chennai Egmore (MS)', lat: 13.0782, lon: 80.2610 },
+  { name: 'Tambaram (TBM)', lat: 12.9249, lon: 80.1275 },
+  { name: 'Chengalpattu (CGL)', lat: 12.6929, lon: 79.9760 },
+  { name: 'Katpadi / Vellore (KPD)', lat: 12.9718, lon: 79.1382 },
+  { name: 'Puducherry (PDY)', lat: 11.9267, lon: 79.8271 },
+  { name: 'Tiruchirappalli Jn (TPJ)', lat: 10.7905, lon: 78.6852 },
+  { name: 'Madurai Jn (MDU)', lat: 9.9195, lon: 78.1108 },
+  { name: 'Coimbatore Jn (CBE)', lat: 10.9974, lon: 76.9667 },
+  { name: 'Bengaluru City (SBC)', lat: 12.9784, lon: 77.5714 },
+  { name: 'Secunderabad Jn (SC)', lat: 17.4344, lon: 78.5013 },
+  { name: 'Mumbai CSMT (CSMT)', lat: 18.9398, lon: 72.8355 },
+  { name: 'New Delhi (NDLS)', lat: 28.6429, lon: 77.2191 },
+];
+
+const AIRPORTS = [
+  { code: 'MAA', name: 'Chennai International (MAA)', lat: 12.9941, lon: 80.1709 },
+  { code: 'PDY', name: 'Puducherry Airport (PNY)', lat: 11.9688, lon: 79.8101 },
+  { code: 'TRZ', name: 'Tiruchirappalli Intl (TRZ)', lat: 10.7654, lon: 78.7097 },
+  { code: 'IXM', name: 'Madurai Airport (IXM)', lat: 9.8345, lon: 78.0934 },
+  { code: 'CJB', name: 'Coimbatore Intl (CJB)', lat: 11.0300, lon: 77.0434 },
+  { code: 'BLR', name: 'Bengaluru Kempegowda (BLR)', lat: 13.1986, lon: 77.7066 },
+  { code: 'HYD', name: 'Hyderabad RGIA (HYD)', lat: 17.2403, lon: 78.4294 },
+  { code: 'COK', name: 'Kochi Intl (COK)', lat: 10.1520, lon: 76.4019 },
+  { code: 'BOM', name: 'Mumbai CSMIA (BOM)', lat: 19.0896, lon: 72.8656 },
+  { code: 'DEL', name: 'Delhi IGI (DEL)', lat: 28.5562, lon: 77.1000 },
+  { code: 'LHR', name: 'London Heathrow (LHR)', lat: 51.4700, lon: -0.4543 },
+];
+
+function findNearestHub<T extends { name: string; lat: number; lon: number }>(
+  list: T[],
+  lat: number,
+  lon: number
+): T {
+  let best = list[0];
+  let bestDist = Infinity;
+  for (const item of list) {
+    const d = haversineMeters(lat, lon, item.lat, item.lon);
+    if (d < bestDist) {
+      bestDist = d;
+      best = item;
+    }
+  }
+  return best;
+}
+
+function buildFlightArc(
+  from: { lat: number; lon: number },
+  to: { lat: number; lon: number },
+  steps = 48
+): [number, number][] {
+  const pts: [number, number][] = [];
+  const dLat = to.lat - from.lat;
+  const dLon = to.lon - from.lon;
+  const span = Math.hypot(dLat, dLon);
+  const arcBump = Math.min(2.2, span * 0.14);
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const curve = Math.sin(Math.PI * t) * arcBump;
+    pts.push([from.lat + dLat * t + curve * 0.45, from.lon + dLon * t]);
+  }
+  return pts;
+}
+
+function buildRailPolyline(
+  origin: { lat: number; lon: number },
+  stA: { lat: number; lon: number },
+  stB: { lat: number; lon: number },
+  dest: { lat: number; lon: number }
+): [number, number][] {
+  const pts: [number, number][] = [[origin.lat, origin.lon]];
+  if (haversineMeters(origin.lat, origin.lon, stA.lat, stA.lon) > 400) {
+    pts.push([stA.lat, stA.lon]);
+  }
+  const steps = 16;
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const bend = Math.sin(Math.PI * t) * 0.015;
+    pts.push([
+      stA.lat + (stB.lat - stA.lat) * t + bend,
+      stA.lon + (stB.lon - stA.lon) * t - bend * 0.5,
+    ]);
+  }
+  if (haversineMeters(dest.lat, dest.lon, stB.lat, stB.lon) > 400) {
+    pts.push([stB.lat, stB.lon]);
+  }
+  pts.push([dest.lat, dest.lon]);
+  return pts;
+}
+
+async function resolveBudgetPlace(
+  input: string
+): Promise<{ name: string; lat: number; lon: number } | null> {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  const coordMatch = trimmed.match(/^(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
+  if (coordMatch) {
+    return {
+      name: `${Number(coordMatch[1]).toFixed(4)}, ${Number(coordMatch[2]).toFixed(4)}`,
+      lat: Number(coordMatch[1]),
+      lon: Number(coordMatch[2]),
+    };
+  }
+
+  const q = trimmed.toLowerCase().replace(/\./g, '');
+  const stopMatch = CHENNAI_STOPS.find((s) => {
+    const norm = s.name.toLowerCase().replace(/\./g, '');
+    return norm.includes(q) || q.includes(norm.split(' ')[0]);
+  });
+  if (stopMatch) return { name: stopMatch.name, lat: stopMatch.lat, lon: stopMatch.lon };
+
+  const railMatch = RAIL_STATIONS.find((s) => s.name.toLowerCase().includes(q));
+  if (railMatch) return { name: railMatch.name, lat: railMatch.lat, lon: railMatch.lon };
+
+  const airMatch = AIRPORTS.find(
+    (a) => a.name.toLowerCase().includes(q) || a.code.toLowerCase() === q
+  );
+  if (airMatch) return { name: airMatch.name, lat: airMatch.lat, lon: airMatch.lon };
+
+  // Photon global search biased to Chennai
+  try {
+    const url = `${PHOTON_BASE_URL}/?q=${encodeURIComponent(trimmed)}&lat=13.0827&lon=80.2707&limit=5`;
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (res.ok) {
+      const json = (await res.json()) as {
+        features?: Array<{
+          geometry?: { coordinates?: unknown };
+          properties?: { name?: string; city?: string; country?: string };
+        }>;
+      };
+      const feat =
+        json.features?.find((f) => f.properties?.country === 'India') || json.features?.[0];
+      const pair = parseCoordsPair(feat?.geometry?.coordinates);
+      if (pair) {
+        return {
+          name: feat?.properties?.name || feat?.properties?.city || trimmed,
+          lat: pair[1],
+          lon: pair[0],
+        };
+      }
+    }
+  } catch {
+    // fallback to Nominatim
+  }
+
+  try {
+    const url = `${NOMINATIM_BASE_URL}/search?q=${encodeURIComponent(trimmed)}&format=json&limit=1`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'ZTransit-PublicTransportAssistant/1.0' },
+    });
+    if (res.ok) {
+      const rows = (await res.json()) as Array<{ display_name?: string; lat?: string; lon?: string }>;
+      if (rows[0]?.lat && rows[0]?.lon) {
+        return {
+          name: rows[0].display_name?.split(',')[0] || trimmed,
+          lat: Number(rows[0].lat),
+          lon: Number(rows[0].lon),
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return null;
+}
+
+export async function getTripBudget(params: {
+  from: string;
+  to: string;
+  budget?: string;
+  bikeMileage?: string;
+  petrolPrice?: string;
+  dieselPrice?: string;
+  carType?: string;
+  carMileage?: string;
+  evRangeKm?: string;
+  evBatteryKwh?: string;
+  evTariff?: string;
+}): Promise<ApiResponse<TripBudgetResult | null>> {
+  const fromStr = (params.from || '').trim();
+  const toStr = (params.to || '').trim();
+
+  if (!fromStr || !toStr) {
+    return {
+      ok: false,
+      data: null,
+      error: 'Both origin and destination are required.',
+      meta: {
+        provider: 'chennai',
+        endpoint: '',
+        method: 'GET',
+        statusCode: 400,
+        latencyMs: 0,
+        authStatus: 'error',
+        timestamp: new Date().toISOString(),
+        rawPayload: null,
+      },
+    };
+  }
+
+  const [origin, destination] = await Promise.all([
+    resolveBudgetPlace(fromStr),
+    resolveBudgetPlace(toStr),
+  ]);
+
+  if (!origin || !destination) {
+    return {
+      ok: false,
+      data: null,
+      error: 'Could not geocode origin or destination. Try a city, hub, or lat,lon.',
+      meta: {
+        provider: 'chennai',
+        endpoint: PHOTON_BASE_URL,
+        method: 'GET',
+        statusCode: 404,
+        latencyMs: 0,
+        authStatus: 'anonymous',
+        timestamp: new Date().toISOString(),
+        rawPayload: null,
+      },
+    };
+  }
+
+  const straightDistanceKm = Math.max(
+    0.5,
+    +(haversineMeters(origin.lat, origin.lon, destination.lat, destination.lon) / 1000).toFixed(2)
+  );
+
+  // Single OSRM road route fetch shared by Bike, Car & Bus
+  const osrm = await fetchOsrmRoadGeometry([origin, destination]);
+  const roadDistanceKm =
+    osrm.distanceMeters > 0
+      ? +(osrm.distanceMeters / 1000).toFixed(2)
+      : +(straightDistanceKm * 1.24).toFixed(2);
+  const baseDriveMin =
+    osrm.durationSeconds > 0
+      ? Math.max(5, Math.round(osrm.durationSeconds / 60))
+      : Math.max(8, Math.round((roadDistanceKm / 42) * 60));
+
+  const maxBudgetRaw = params.budget !== undefined && params.budget !== '' ? Number(params.budget) : NaN;
+  const maxBudgetInr = !Number.isNaN(maxBudgetRaw) && maxBudgetRaw > 0 ? maxBudgetRaw : null;
+
+  const bikeMileage = Math.max(10, Number(params.bikeMileage) || 45);
+  const petrolPrice = Math.max(1, Number(params.petrolPrice) || 100.75);
+  const dieselPrice = Math.max(1, Number(params.dieselPrice) || 92.34);
+  const carType: CarFuelType =
+    params.carType === 'diesel' ? 'diesel' : params.carType === 'ev' ? 'ev' : 'petrol';
+  const carMileage = Math.max(4, Number(params.carMileage) || 16);
+  const evRangeKm = Math.max(60, Number(params.evRangeKm) || 320);
+  const evBatteryKwh = Math.max(10, Number(params.evBatteryKwh) || 40);
+  const evTariff = Math.max(1, Number(params.evTariff) || 8.5);
+
+  const waypointsBase = [
+    { name: origin.name, lat: origin.lat, lon: origin.lon, role: 'origin' as const },
+    { name: destination.name, lat: destination.lat, lon: destination.lon, role: 'destination' as const },
+  ];
+
+  // 1. Bike
+  const bikeFuelLiters = +(roadDistanceKm / bikeMileage).toFixed(2);
+  const bikeCost = Math.max(5, Math.round(bikeFuelLiters * petrolPrice));
+  const bikeDuration = Math.max(5, Math.round(baseDriveMin * 0.92 + Math.floor(roadDistanceKm / 120) * 15));
+
+  // 2. Car (Petrol / Diesel / EV)
+  let carCost = 0;
+  let carEfficiencyLabel = '';
+  let carCo2Kg = 0;
+  let carBreakdown: Array<{ label: string; value: string }> = [];
+  if (carType === 'ev') {
+    const kmPerKwh = +(evRangeKm / evBatteryKwh).toFixed(2);
+    const kwhUsed = +(roadDistanceKm / kmPerKwh).toFixed(2);
+    carCost = Math.max(5, Math.round(kwhUsed * evTariff));
+    carEfficiencyLabel = `${kmPerKwh} km/kWh (${evRangeKm} km / ${evBatteryKwh} kWh)`;
+    carCo2Kg = +(kwhUsed * 0.71).toFixed(2);
+    carBreakdown = [
+      { label: 'Energy Used', value: `${kwhUsed} kWh` },
+      { label: 'Tariff', value: `₹${evTariff.toFixed(2)}/kWh` },
+      { label: 'Range Share', value: `${Math.min(100, Math.round((roadDistanceKm / evRangeKm) * 100))}% pack` },
+    ];
+  } else {
+    const fuelRate = carType === 'diesel' ? dieselPrice : petrolPrice;
+    const liters = +(roadDistanceKm / carMileage).toFixed(2);
+    carCost = Math.max(10, Math.round(liters * fuelRate));
+    carEfficiencyLabel = `${carMileage} km/L (${carType === 'diesel' ? 'Diesel' : 'Petrol'})`;
+    carCo2Kg = +(liters * (carType === 'diesel' ? 2.68 : 2.31)).toFixed(2);
+    carBreakdown = [
+      { label: 'Fuel Needed', value: `${liters} L` },
+      { label: `${carType === 'diesel' ? 'Diesel' : 'Petrol'} Rate`, value: `₹${fuelRate.toFixed(2)}/L` },
+      { label: 'Toll Est.', value: roadDistanceKm > 60 ? `₹${Math.round(roadDistanceKm * 0.9)}` : '₹0 (Urban)' },
+    ];
+    if (roadDistanceKm > 60) {
+      carCost += Math.round(roadDistanceKm * 0.9);
+    }
+  }
+
+  // 3. Public Bus (MTC / Intercity)
+  const isUrbanBus = roadDistanceKm <= 42;
+  const busTransfers = isUrbanBus
+    ? roadDistanceKm > 18
+      ? 1
+      : 0
+    : Math.max(1, Math.floor(roadDistanceKm / 260));
+  const busWaitMin = isUrbanBus ? 8 + busTransfers * 8 : 20;
+  const busCost = isUrbanBus
+    ? Math.min(65, Math.max(10, Math.round(8 + roadDistanceKm * 1.45)))
+    : Math.round(40 + roadDistanceKm * 1.35);
+  const busDuration = Math.round(baseDriveMin * 1.35) + busWaitMin;
+
+  // 4. Train
+  const originRail = findNearestHub(RAIL_STOPS_OR_FALLBACK(), origin.lat, origin.lon);
+  const destRail = findNearestHub(RAIL_STOPS_OR_FALLBACK(), destination.lat, destination.lon);
+  const railDistKm = Math.max(4, +(straightDistanceKm * 1.15).toFixed(1));
+  const tier2S = Math.max(10, Math.round(10 + railDistKm * 0.36));
+  const tierSL = Math.max(145, Math.round(85 + railDistKm * 0.62));
+  const tierCC = Math.max(265, Math.round(180 + railDistKm * 1.42));
+  const tier3A = Math.max(505, Math.round(350 + railDistKm * 1.92));
+  const trainCost = railDistKm < 100 ? tier2S : tierSL;
+  const trainDuration = Math.max(18, Math.round((railDistKm / 62) * 60) + 18);
+  const trainPoly = buildRailPolyline(origin, originRail, destRail, destination);
+
+  // 5. Flight
+  const originAirport = findNearestHub(AIRPORTS, origin.lat, origin.lon);
+  const destAirport = findNearestHub(AIRPORTS, destination.lat, destination.lon);
+  const airDistKm = Math.max(
+    1,
+    +(haversineMeters(originAirport.lat, originAirport.lon, destAirport.lat, destAirport.lon) / 1000).toFixed(1)
+  );
+  const flightEconomy = Math.round(2350 + Math.max(airDistKm, straightDistanceKm) * 3.85);
+  const flightFlexi = Math.round(flightEconomy * 1.45);
+  const isShortFlight = straightDistanceKm < 250;
+  const flightDuration = Math.max(45, Math.round((Math.max(airDistKm, straightDistanceKm) / 720) * 60) + 110);
+  const flightArc = buildFlightArc(originAirport, destAirport);
+
+  const rawModes: TripModeOption[] = [
+    {
+      mode: 'bike',
+      label: 'Two-Wheeler / Bike',
+      subtitle: `${bikeMileage} km/L · ₹${petrolPrice.toFixed(2)}/L Petrol`,
+      totalCostInr: bikeCost,
+      durationMinutes: bikeDuration,
+      distanceKm: roadDistanceKm,
+      transfers: 0,
+      co2Kg: +(bikeFuelLiters * 2.31).toFixed(2),
+      efficiencyLabel: `${bikeMileage} km/L`,
+      withinBudget: maxBudgetInr === null || bikeCost <= maxBudgetInr,
+      overBudgetByInr: maxBudgetInr !== null ? Math.max(0, bikeCost - maxBudgetInr) : 0,
+      badges: [],
+      breakdown: [
+        { label: 'Fuel Needed', value: `${bikeFuelLiters} L` },
+        { label: 'Petrol Rate', value: `₹${petrolPrice.toFixed(2)}/L` },
+        { label: 'Road Distance', value: `${roadDistanceKm} km` },
+      ],
+      geometry: osrm.polyline,
+      waypoints: waypointsBase,
+    },
+    {
+      mode: 'car',
+      label: `Car (${carType === 'ev' ? 'Electric EV' : carType === 'diesel' ? 'Diesel' : 'Petrol'})`,
+      subtitle: carEfficiencyLabel,
+      totalCostInr: carCost,
+      durationMinutes: baseDriveMin,
+      distanceKm: roadDistanceKm,
+      transfers: 0,
+      co2Kg: carCo2Kg,
+      efficiencyLabel: carEfficiencyLabel,
+      withinBudget: maxBudgetInr === null || carCost <= maxBudgetInr,
+      overBudgetByInr: maxBudgetInr !== null ? Math.max(0, carCost - maxBudgetInr) : 0,
+      badges: [],
+      breakdown: carBreakdown,
+      geometry: osrm.polyline,
+      waypoints: waypointsBase,
+    },
+    {
+      mode: 'bus',
+      label: isUrbanBus ? 'Public Bus (MTC)' : 'Intercity Express Bus',
+      subtitle: `${busTransfers} transfer${busTransfers === 1 ? '' : 's'} · ~${busWaitMin}m wait`,
+      totalCostInr: busCost,
+      durationMinutes: busDuration,
+      distanceKm: roadDistanceKm,
+      transfers: busTransfers,
+      co2Kg: +(roadDistanceKm * 0.042).toFixed(2),
+      efficiencyLabel: isUrbanBus ? 'MTC Fare Slab' : 'TNSTC/SETC Express',
+      withinBudget: maxBudgetInr === null || busCost <= maxBudgetInr,
+      overBudgetByInr: maxBudgetInr !== null ? Math.max(0, busCost - maxBudgetInr) : 0,
+      badges: [],
+      breakdown: [
+        { label: 'Fare Slab', value: isUrbanBus ? 'MTC Stage-Based' : 'Express ₹1.35/km' },
+        { label: 'Buses / Hops', value: `${busTransfers + 1} bus${busTransfers > 0 ? 'es' : ''}` },
+        { label: 'Wait Headway', value: `~${busWaitMin} min` },
+      ],
+      geometry: osrm.polyline,
+      waypoints: waypointsBase,
+    },
+    {
+      mode: 'train',
+      label: railDistKm < 100 ? 'Suburban / Rail' : 'Indian Railways Express',
+      subtitle: `${originRail.name.split(' (')[0]} → ${destRail.name.split(' (')[0]}`,
+      totalCostInr: trainCost,
+      minCostInr: tier2S,
+      maxCostInr: tier3A,
+      durationMinutes: trainDuration,
+      distanceKm: railDistKm,
+      transfers: 1,
+      co2Kg: +(railDistKm * 0.028).toFixed(2),
+      efficiencyLabel: railDistKm < 100 ? '2S / EMU' : 'Sleeper / 3A',
+      withinBudget: maxBudgetInr === null || trainCost <= maxBudgetInr,
+      overBudgetByInr: maxBudgetInr !== null ? Math.max(0, trainCost - maxBudgetInr) : 0,
+      badges: [],
+      fareTiers: [
+        { tier: 'General / 2S', priceInr: tier2S, note: 'Unreserved / Second Sitting' },
+        { tier: 'Sleeper (SL)', priceInr: tierSL, note: 'Reserved Non-AC' },
+        { tier: 'AC Chair Car (CC)', priceInr: tierCC, note: 'Day Express AC' },
+        { tier: 'AC 3-Tier (3A)', priceInr: tier3A, note: 'Overnight AC Berth' },
+      ],
+      breakdown: [
+        { label: 'Origin Station', value: originRail.name },
+        { label: 'Dest Station', value: destRail.name },
+        { label: '2S / SL / 3A', value: `₹${tier2S} / ₹${tierSL} / ₹${tier3A}` },
+      ],
+      geometry: trainPoly,
+      waypoints: [
+        { name: origin.name, lat: origin.lat, lon: origin.lon, role: 'origin' },
+        { name: originRail.name, lat: originRail.lat, lon: originRail.lon, role: 'hub' },
+        { name: destRail.name, lat: destRail.lat, lon: destRail.lon, role: 'hub' },
+        { name: destination.name, lat: destination.lat, lon: destination.lon, role: 'destination' },
+      ],
+    },
+    {
+      mode: 'flight',
+      label: 'Flight (Air)',
+      subtitle: `${originAirport.code} → ${destAirport.code} · +110m airport buffer`,
+      totalCostInr: flightEconomy,
+      minCostInr: flightEconomy,
+      maxCostInr: flightFlexi,
+      durationMinutes: flightDuration,
+      distanceKm: Math.max(airDistKm, straightDistanceKm),
+      transfers: 2,
+      co2Kg: +(Math.max(airDistKm, straightDistanceKm) * 0.145).toFixed(2),
+      efficiencyLabel: 'Economy / Flexi',
+      withinBudget: maxBudgetInr === null || flightEconomy <= maxBudgetInr,
+      overBudgetByInr: maxBudgetInr !== null ? Math.max(0, flightEconomy - maxBudgetInr) : 0,
+      badges: [],
+      warning: isShortFlight ? 'Not Recommended for Short Distance (< 250 km)' : undefined,
+      fareTiers: [
+        { tier: 'Economy Saver', priceInr: flightEconomy, note: 'Standard cabin bag' },
+        { tier: 'Flexi Plus', priceInr: flightFlexi, note: 'Free reschedule + seat' },
+      ],
+      breakdown: [
+        { label: 'Airports', value: `${originAirport.code} → ${destAirport.code}` },
+        { label: 'Economy Range', value: `₹${flightEconomy} – ₹${flightFlexi}` },
+        { label: 'Security + Transfer', value: '~110 min buffer' },
+      ],
+      geometry: flightArc,
+      waypoints: [
+        { name: originAirport.name, lat: originAirport.lat, lon: originAirport.lon, role: 'hub' },
+        { name: destAirport.name, lat: destAirport.lat, lon: destAirport.lon, role: 'hub' },
+      ],
+    },
+  ];
+
+  // Assign CHEAPEST, FASTEST, and BEST BUDGET FIT badges
+  const cheapest = [...rawModes].sort((a, b) => a.totalCostInr - b.totalCostInr)[0];
+  const practicalForSpeed = rawModes.filter((m) => !m.warning);
+  const fastest = [...(practicalForSpeed.length ? practicalForSpeed : rawModes)].sort(
+    (a, b) => a.durationMinutes - b.durationMinutes
+  )[0];
+
+  const withinBudgetModes = rawModes.filter((m) => m.withinBudget && !m.warning);
+  const bestFit =
+    withinBudgetModes.length > 0
+      ? [...withinBudgetModes].sort((a, b) => {
+          // Balance speed & cost within budget
+          if (a.durationMinutes !== b.durationMinutes) {
+            return a.durationMinutes - b.durationMinutes;
+          }
+          return a.totalCostInr - b.totalCostInr;
+        })[0]
+      : cheapest;
+
+  for (const m of rawModes) {
+    if (m.mode === cheapest.mode) m.badges.push('CHEAPEST');
+    if (m.mode === fastest.mode) m.badges.push('FASTEST');
+    if (m.mode === bestFit.mode) m.badges.push('BEST BUDGET FIT');
+  }
+
+  return {
+    ok: true,
+    data: {
+      origin,
+      destination,
+      roadDistanceKm,
+      straightDistanceKm,
+      maxBudgetInr,
+      recommendedMode: bestFit.mode,
+      modes: rawModes,
+    },
+    meta: {
+      ...osrm.meta,
+      note: `Computed 5-mode trip budget (${roadDistanceKm} km road / ${straightDistanceKm} km direct) via OSRM + Photon.`,
+    },
+  };
+}
+
+function RAIL_STOPS_OR_FALLBACK() {
+  return RAIL_STATIONS;
+}
+
+export async function reverseGeocode(params: {
+  lat?: string;
+  lon?: string;
+}): Promise<ApiResponse<ReverseGeocodeResult>> {
+  const lat = Number(params.lat);
+  const lon = Number(params.lon);
+  if (Number.isNaN(lat) || Number.isNaN(lon)) {
+    return {
+      ok: false,
+      data: {
+        displayName: 'Invalid coordinates',
+        areaName: 'Unknown',
+        lat: 13.0827,
+        lon: 80.2707,
+        provider: 'fallback',
+      },
+      error: 'Valid lat and lon are required.',
+      meta: {
+        provider: 'chennai',
+        endpoint: '',
+        method: 'GET',
+        statusCode: 400,
+        latencyMs: 0,
+        authStatus: 'error',
+        timestamp: new Date().toISOString(),
+        rawPayload: null,
+      },
+    };
+  }
+
+  // 1. Try Photon reverse geocoding
+  const photonUrl = `${PHOTON_BASE_URL}/reverse?lat=${lat}&lon=${lon}`;
+  try {
+    const ext = await fetchExternalJson('chennai', photonUrl, {
+      headers: { 'User-Agent': 'ZTransit-PublicTransportAssistant/1.0' },
+      authStatus: 'anonymous',
+      note: 'Photon OSM Reverse Geocoding',
+    });
+    if (ext.ok && ext.data && typeof ext.data === 'object') {
+      const payload = ext.data as {
+        features?: Array<{
+          properties?: {
+            name?: string;
+            street?: string;
+            district?: string;
+            city?: string;
+            state?: string;
+          };
+        }>;
+      };
+      const props = payload.features?.[0]?.properties;
+      if (props) {
+        const areaName = props.name || props.street || props.district || props.city || 'Detected Location';
+        const city = props.city || props.district || props.state;
+        const displayName = [areaName, city].filter((v, i, a) => v && a.indexOf(v) === i).join(', ');
+        return {
+          ok: true,
+          data: { displayName, areaName, city, lat, lon, provider: 'photon' },
+          meta: ext.meta,
+        };
+      }
+    }
+  } catch {
+    // fallback to Nominatim
+  }
+
+  // 2. Fallback to Nominatim reverse geocoding
+  const nomUrl = `${NOMINATIM_BASE_URL}/reverse?lat=${lat}&lon=${lon}&format=json&zoom=17`;
+  const nomExt = await fetchExternalJson('chennai', nomUrl, {
+    headers: { 'User-Agent': 'ZTransit-PublicTransportAssistant/1.0' },
+    authStatus: 'anonymous',
+    note: 'Nominatim OSM Reverse Geocoding',
+  });
+
+  if (nomExt.ok && nomExt.data && typeof nomExt.data === 'object') {
+    const payload = nomExt.data as {
+      display_name?: string;
+      address?: {
+        road?: string;
+        suburb?: string;
+        neighbourhood?: string;
+        city?: string;
+        town?: string;
+        state_district?: string;
+      };
+    };
+    const addr = payload.address || {};
+    const areaName =
+      addr.neighbourhood ||
+      addr.suburb ||
+      addr.road ||
+      addr.town ||
+      addr.city ||
+      payload.display_name?.split(',')[0] ||
+      'GPS Location';
+    const city = addr.city || addr.town || addr.state_district;
+    const displayName = [areaName, city].filter((v, i, a) => v && a.indexOf(v) === i).join(', ');
+    return {
+      ok: true,
+      data: { displayName, areaName, city, lat, lon, provider: 'nominatim' },
+      meta: nomExt.meta,
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      displayName: `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+      areaName: `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+      lat,
+      lon,
+      provider: 'fallback',
+    },
+    meta: nomExt.meta,
+  };
+}
+
 export async function dispatchTransitRequest(
   rawPath: string,
   query: Record<string, string | undefined>
@@ -1775,6 +2407,28 @@ export async function dispatchTransitRequest(
 
   if (path === '/health' || path === '/') {
     return { status: 200, body: getHealth() };
+  }
+
+  if (path === '/trip-budget') {
+    const res = await getTripBudget({
+      from: query.from || '',
+      to: query.to || '',
+      budget: query.budget,
+      bikeMileage: query.bikeMileage,
+      petrolPrice: query.petrolPrice,
+      dieselPrice: query.dieselPrice,
+      carType: query.carType,
+      carMileage: query.carMileage,
+      evRangeKm: query.evRangeKm,
+      evBatteryKwh: query.evBatteryKwh,
+      evTariff: query.evTariff,
+    });
+    return { status: res.ok ? 200 : res.meta.statusCode || 400, body: res };
+  }
+
+  if (path === '/reverse-geocode') {
+    const res = await reverseGeocode({ lat: query.lat, lon: query.lon });
+    return { status: res.ok ? 200 : res.meta.statusCode || 400, body: res };
   }
 
   if (path === '/suggest') {

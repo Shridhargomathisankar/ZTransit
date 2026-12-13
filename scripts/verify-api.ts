@@ -13,6 +13,9 @@ async function main() {
   const endpoints: Array<[string, Record<string, string>]> = [
     ['/api/health', {}],
     ['/api/suggest', { source: 'chennai', q: 'Anna' }],
+    ['/api/reverse-geocode', { lat: '12.9249', lon: '80.1275' }],
+    ['/api/trip-budget', { from: 'Tambaram', to: 'T. Nagar', budget: '150', carType: 'ev' }],
+    ['/api/trip-budget', { from: 'Chennai Central', to: 'Madurai', budget: '1200' }],
     ['/api/routes', { source: 'chennai' }],
     ['/api/routes/21G/sequence', { source: 'chennai', direction: 'outbound' }],
     ['/api/stops', { source: 'chennai', q: 'Anna Nagar' }],
