@@ -5,6 +5,7 @@ import type { DataSource, PlaceSuggestion } from '../types/transit.ts';
 
 interface PlaceAutocompleteProps {
   source: DataSource;
+  mode?: 'transit' | 'trip';
   value: string;
   onChange: (value: string) => void;
   onSelect: (suggestion: PlaceSuggestion) => void;
@@ -16,6 +17,7 @@ interface PlaceAutocompleteProps {
 
 export function PlaceAutocomplete({
   source,
+  mode = 'transit',
   value,
   onChange,
   onSelect,
@@ -63,6 +65,7 @@ export function PlaceAutocomplete({
       try {
         const res = await fetchPlaceSuggestions({
           source,
+          mode,
           q: trimmed,
           signal: controller.signal,
         });
@@ -85,7 +88,7 @@ export function PlaceAutocomplete({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [value, source]);
+  }, [value, source, mode]);
 
   const handleChoose = (item: PlaceSuggestion) => {
     skipNextFetchRef.current = true;

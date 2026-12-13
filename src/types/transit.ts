@@ -2,9 +2,13 @@ export type DataSource = 'chennai' | 'tfl';
 
 export type AuthStatus = 'authenticated' | 'anonymous' | 'missing_key' | 'error';
 
-export type ActiveTab = 'routes' | 'stops' | 'journey' | 'budget' | 'live';
+export type ActiveTab = 'routes' | 'stops' | 'journey' | 'live';
+
+export type AppMode = 'transit' | 'planner';
 
 export type TripModeId = 'bike' | 'car' | 'bus' | 'train' | 'flight';
+
+export type BikeFuelType = 'petrol' | 'ev';
 
 export type CarFuelType = 'petrol' | 'diesel' | 'ev';
 

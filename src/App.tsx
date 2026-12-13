@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Clock, Map as MapIcon, Navigation, Radio, Route, Wallet } from 'lucide-react';
+import { Clock, Map as MapIcon, Navigation, Radio, Route } from 'lucide-react';
 import { Navbar } from './components/Navbar.tsx';
 import { TransitMap3D } from './components/TransitMap3D.tsx';
 import { RouteExplorer } from './components/RouteExplorer.tsx';
@@ -13,6 +13,7 @@ import { fetchHealth } from './services/transitApi.ts';
 import type {
   ActiveTab,
   ApiMeta,
+  AppMode,
   DataSource,
   HealthStatus,
   JourneyOption,
@@ -26,11 +27,11 @@ const TABS: { id: ActiveTab; label: string; icon: typeof Route }[] = [
   { id: 'routes', label: 'Routes', icon: Route },
   { id: 'stops', label: 'Schedules', icon: Clock },
   { id: 'journey', label: 'Journey', icon: Navigation },
-  { id: 'budget', label: 'Budget', icon: Wallet },
   { id: 'live', label: 'Live Bus', icon: Radio },
 ];
 
 export default function App() {
+  const [appMode, setAppMode] = useState<AppMode>('transit');
   const [source, setSource] = useState<DataSource>('chennai');
   const [activeTab, setActiveTab] = useState<ActiveTab>('routes');
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -59,7 +60,11 @@ export default function App() {
   }, []);
 
   const defaultCenter: [number, number] =
-    source === 'chennai' ? [13.0827, 80.2707] : [51.5074, -0.1278];
+    appMode === 'planner'
+      ? [13.0827, 80.2707]
+      : source === 'chennai'
+        ? [13.0827, 80.2707]
+        : [51.5074, -0.1278];
 
   const {
     coords: userLocation,
@@ -76,6 +81,17 @@ export default function App() {
     onApiMeta: recordApiMeta,
   });
 
+  const handleAppModeChange = (nextMode: AppMode) => {
+    setAppMode(nextMode);
+    setMapStops([]);
+    setRoutePolylines([]);
+    setSelectedJourney(null);
+    setSelectedBudgetMode(null);
+    setLiveVehicles([]);
+    setSelectedStop(null);
+    resetLocation();
+  };
+
   const handleSourceChange = (nextSource: DataSource) => {
     setSource(nextSource);
     setMapStops([]);
@@ -91,12 +107,12 @@ export default function App() {
   const handleTabChange = (tab: ActiveTab) => {
     setActiveTab(tab);
     if (tab !== 'journey') setSelectedJourney(null);
-    if (tab !== 'budget') setSelectedBudgetMode(null);
     if (tab !== 'live') setLiveVehicles([]);
     if (tab !== 'routes') setRoutePolylines([]);
   };
 
   const handleLocateUser = useCallback(() => {
+    setAppMode('transit');
     setSelectedStop(null);
     setActiveTab('stops');
     triggerAccurateLocate();
@@ -104,6 +120,7 @@ export default function App() {
 
   const handleUserLocationChange = useCallback(
     (coords: [number, number]) => {
+      setAppMode('transit');
       setSelectedStop(null);
       setActiveTab('stops');
       setManualLocation(coords);
@@ -172,6 +189,8 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-slate-50">
       <Navbar
+        appMode={appMode}
+        onAppModeChange={handleAppModeChange}
         source={source}
         onSourceChange={handleSourceChange}
         inspectorOpen={inspectorOpen}
@@ -184,90 +203,93 @@ export default function App() {
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
         {/* Left Control Panel */}
         <aside className="flex h-[54%] w-full flex-col border-b border-slate-200 bg-white lg:h-full lg:w-[440px] lg:shrink-0 lg:border-b-0 lg:border-r">
-          {/* Mode Tabs */}
-          <nav
-            className="grid grid-cols-5 gap-1 border-b border-slate-200 bg-slate-50/70 p-2"
-            aria-label="Transit Tools"
-          >
-            {TABS.map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => handleTabChange(tab.id)}
-                  className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-semibold transition ${
-                    active
-                      ? 'bg-white text-indigo-600 shadow-xs ring-1 ring-slate-200'
-                      : 'text-slate-600 hover:bg-white/60 hover:text-slate-900'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+          {appMode === 'transit' ? (
+            <>
+              {/* Original 4-Tab Local Transit Bar */}
+              <nav
+                className="grid grid-cols-4 gap-1 border-b border-slate-200 bg-slate-50/70 p-2"
+                aria-label="Transit Tools"
+              >
+                {TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => handleTabChange(tab.id)}
+                      className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition ${
+                        active
+                          ? 'bg-white text-red-600 shadow-xs ring-1 ring-slate-200'
+                          : 'text-slate-600 hover:bg-white/60 hover:text-slate-900'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
 
-          {/* Active Panel Body */}
-          <div className="min-h-0 flex-1 overflow-hidden p-3.5">
-            {activeTab === 'routes' && (
-              <RouteExplorer
-                source={source}
-                onApiMeta={recordApiMeta}
-                onRouteLoaded={handleRouteLoaded}
-                onFocusStop={handleFocusStop}
-                onViewStopSchedule={handleViewStopSchedule}
-              />
-            )}
+              <div className="min-h-0 flex-1 overflow-hidden p-3.5">
+                {activeTab === 'routes' && (
+                  <RouteExplorer
+                    source={source}
+                    onApiMeta={recordApiMeta}
+                    onRouteLoaded={handleRouteLoaded}
+                    onFocusStop={handleFocusStop}
+                    onViewStopSchedule={handleViewStopSchedule}
+                  />
+                )}
 
-            {activeTab === 'stops' && (
-              <StopSchedules
-                source={source}
-                preselectedStop={selectedStop}
-                userLocation={userLocation}
-                userAreaLabel={userAreaLabel}
-                userAccuracyMeters={userAccuracyMeters}
-                isManualPin={isManualPin}
-                locating={locating}
-                diagnosticToast={diagnosticToast}
-                onUseCurrentLocation={handleLocateUser}
-                onApiMeta={recordApiMeta}
-                onStopsLoaded={handleStopsLoaded}
-                onFocusStop={handleFocusStop}
-              />
-            )}
+                {activeTab === 'stops' && (
+                  <StopSchedules
+                    source={source}
+                    preselectedStop={selectedStop}
+                    userLocation={userLocation}
+                    userAreaLabel={userAreaLabel}
+                    userAccuracyMeters={userAccuracyMeters}
+                    isManualPin={isManualPin}
+                    locating={locating}
+                    diagnosticToast={diagnosticToast}
+                    onUseCurrentLocation={handleLocateUser}
+                    onApiMeta={recordApiMeta}
+                    onStopsLoaded={handleStopsLoaded}
+                    onFocusStop={handleFocusStop}
+                  />
+                )}
 
-            {activeTab === 'journey' && (
-              <JourneyPlanner
-                source={source}
-                onApiMeta={recordApiMeta}
-                onJourneySelected={handleJourneySelected}
-              />
-            )}
+                {activeTab === 'journey' && (
+                  <JourneyPlanner
+                    source={source}
+                    onApiMeta={recordApiMeta}
+                    onJourneySelected={handleJourneySelected}
+                  />
+                )}
 
-            {activeTab === 'budget' && (
+                {activeTab === 'live' && (
+                  <LiveTracker
+                    source={source}
+                    onApiMeta={recordApiMeta}
+                    onLiveDataLoaded={handleLiveDataLoaded}
+                    onFocusVehicle={handleFocusVehicle}
+                  />
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-hidden p-3.5">
               <TripBudgetPlanner
                 source={source}
                 onApiMeta={recordApiMeta}
                 onModeSelected={handleBudgetModeSelected}
               />
-            )}
-
-            {activeTab === 'live' && (
-              <LiveTracker
-                source={source}
-                onApiMeta={recordApiMeta}
-                onLiveDataLoaded={handleLiveDataLoaded}
-                onFocusVehicle={handleFocusVehicle}
-              />
-            )}
-          </div>
+            </div>
+          )}
         </aside>
 
         {/* Right Interactive 3D WebGL Map */}
-        <section className="relative min-h-0 flex-1">
+        <section className="relative min-h-[520px] flex-1">
           <TransitMap3D
             center={defaultCenter}
             stops={mapStops}
@@ -286,10 +308,14 @@ export default function App() {
           />
 
           {/* Dynamic Active Network Badge */}
-          <div className="pointer-events-none absolute left-3 top-3 z-20 hidden items-center gap-2 rounded-xl border border-white/20 bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md sm:inline-flex">
+          <div className="pointer-events-none absolute left-3 top-3 z-20 hidden items-center gap-2 rounded-xl border border-white/20 bg-slate-900/85 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md sm:inline-flex">
             <MapIcon className="h-3.5 w-3.5 text-emerald-400" />
             <span>
-              {source === 'chennai' ? 'Chennai Transit 3D' : 'Demo: TfL Live 3D'}
+              {appMode === 'planner'
+                ? 'ZTransit Trip Planner (Pan-India)'
+                : source === 'chennai'
+                  ? 'Chennai Transit 3D'
+                  : 'Demo: TfL Live 3D'}
             </span>
           </div>
         </section>

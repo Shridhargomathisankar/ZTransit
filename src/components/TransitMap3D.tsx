@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import * as maplibregl from 'maplibre-gl';
 import { Box, Compass, Layers, LocateFixed, MousePointerClick } from 'lucide-react';
 import type {
@@ -10,7 +11,7 @@ import type {
   TripModeOption,
 } from '../types/transit.ts';
 
-type MapTheme = 'liberty' | 'positron';
+type MapTheme = 'liberty' | 'positron' | 'raster';
 
 export interface TransitMap3DProps {
   center: [number, number];
@@ -32,9 +33,44 @@ export interface TransitMap3DProps {
   onLocationChange: (coords: [number, number]) => void;
 }
 
-const STYLES: Record<MapTheme, { label: string; url: string }> = {
-  liberty: { label: '3D Liberty', url: 'https://tiles.openfreemap.org/styles/liberty' },
-  positron: { label: 'Clean Positron', url: 'https://tiles.openfreemap.org/styles/positron' },
+const RASTER_FALLBACK_STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    'osm-raster': {
+      type: 'raster',
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '&copy; OpenStreetMap contributors',
+    },
+    'esri-light': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      attribution: 'Tiles &copy; Esri',
+    },
+  },
+  layers: [
+    {
+      id: 'esri-light-layer',
+      type: 'raster',
+      source: 'esri-light',
+      paint: { 'raster-opacity': 0.35 },
+    },
+    {
+      id: 'osm-raster-layer',
+      type: 'raster',
+      source: 'osm-raster',
+      paint: { 'raster-opacity': 1 },
+    },
+  ],
+};
+
+const STYLES: Record<MapTheme, { label: string; style: string | maplibregl.StyleSpecification }> = {
+  liberty: { label: '3D Liberty', style: 'https://tiles.openfreemap.org/styles/liberty' },
+  positron: { label: 'Clean Positron', style: 'https://tiles.openfreemap.org/styles/positron' },
+  raster: { label: 'OSM Raster', style: RASTER_FALLBACK_STYLE },
 };
 
 const SOURCE_ROUTES_ID = 'ztransit-routes-source';
@@ -92,17 +128,28 @@ export function TransitMap3D({
   const onLocationChangeRef = useRef(onLocationChange);
   const onSelectStopRef = useRef(onSelectStop);
   const dataSyncRef = useRef<() => void>(() => {});
+  const vectorWatchdogRef = useRef<number | null>(null);
+  const mapThemeRef = useRef<MapTheme>('liberty');
 
   const [mapTheme, setMapTheme] = useState<MapTheme>('liberty');
   const [is3D, setIs3D] = useState(true);
   const [setLocationMode, setSetLocationMode] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState(false);
 
   onLocationChangeRef.current = onLocationChange;
   onSelectStopRef.current = onSelectStop;
+  mapThemeRef.current = mapTheme;
 
   const activePolylines = routePolylines ?? routes ?? [];
   const activeLegs = journeyLegs ?? journey?.legs ?? [];
   const activeStopId = selectedStopId ?? selectedStop?.id ?? null;
+
+  const clearWatchdog = () => {
+    if (vectorWatchdogRef.current !== null) {
+      window.clearTimeout(vectorWatchdogRef.current);
+      vectorWatchdogRef.current = null;
+    }
+  };
 
   // Ensure 3D extruded buildings & route GeoJSON layers exist on the active style
   const setupMapLayers = (map: maplibregl.Map) => {
@@ -192,13 +239,14 @@ export function TransitMap3D({
     dataSyncRef.current();
   };
 
-  // Initialize MapLibre GL JS map once
+  // Initialize MapLibre GL JS map once + ResizeObserver + vector->raster fallback
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+    const el = containerRef.current;
+    if (!el || mapRef.current) return;
 
     const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: STYLES.liberty.url,
+      container: el,
+      style: STYLES.liberty.style,
       center: [center[1], center[0]],
       zoom: 12.5,
       pitch: 55,
@@ -211,13 +259,62 @@ export function TransitMap3D({
       'bottom-right'
     );
 
+    const triggerRasterFallback = () => {
+      clearWatchdog();
+      if (mapThemeRef.current !== 'raster') {
+        mapThemeRef.current = 'raster';
+        setMapTheme('raster');
+        setFallbackNotice(true);
+        map.setStyle(RASTER_FALLBACK_STYLE);
+      }
+    };
+
+    // Start 3.5s watchdog on initial vector load
+    vectorWatchdogRef.current = window.setTimeout(() => {
+      if (mapThemeRef.current !== 'raster' && !map.isStyleLoaded()) {
+        triggerRasterFallback();
+      }
+    }, 3500);
+
     map.on('style.load', () => {
       setupMapLayers(map);
+      map.resize();
     });
+
+    map.on('styledata', () => {
+      if (map.isStyleLoaded()) {
+        clearWatchdog();
+      }
+    });
+
+    map.on('load', () => {
+      clearWatchdog();
+      map.resize();
+    });
+
+    map.on('error', (evt) => {
+      const errMsg = evt?.error?.message || '';
+      const isVectorSourceErr =
+        mapThemeRef.current !== 'raster' &&
+        (errMsg.includes('openfreemap') ||
+          errMsg.includes('Failed to fetch') ||
+          errMsg.includes('Load failed') ||
+          !map.isStyleLoaded());
+      if (isVectorSourceErr) {
+        triggerRasterFallback();
+      }
+    });
+
+    const resizeObserver = new ResizeObserver(() => {
+      map.resize();
+    });
+    resizeObserver.observe(el);
 
     mapRef.current = map;
 
     return () => {
+      clearWatchdog();
+      resizeObserver.disconnect();
       markersRef.current.forEach((m) => m.remove());
       markersRef.current = [];
       userMarkerRef.current?.remove();
@@ -228,12 +325,25 @@ export function TransitMap3D({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Switch OpenFreeMap style cleanly
-  useEffect(() => {
+  // Switch style when user picks 3D Liberty / Clean Positron / OSM Raster
+  const handleSelectTheme = (theme: MapTheme) => {
     const map = mapRef.current;
+    setMapTheme(theme);
+    setFallbackNotice(false);
     if (!map) return;
-    map.setStyle(STYLES[mapTheme].url);
-  }, [mapTheme]);
+
+    clearWatchdog();
+    if (theme !== 'raster') {
+      vectorWatchdogRef.current = window.setTimeout(() => {
+        if (mapThemeRef.current !== 'raster' && !map.isStyleLoaded()) {
+          setMapTheme('raster');
+          setFallbackNotice(true);
+          map.setStyle(RASTER_FALLBACK_STYLE);
+        }
+      }, 3500);
+    }
+    map.setStyle(STYLES[theme].style);
+  };
 
   // Toggle 2D / 3D tilt
   useEffect(() => {
@@ -485,9 +595,10 @@ export function TransitMap3D({
     el.style.cssText =
       'width:18px;height:18px;border-radius:9999px;background:#2563eb;border:3px solid #ffffff;box-shadow:0 2px 10px rgba(37,99,235,0.65);cursor:grab;';
 
-    const accText = userAccuracyMeters !== null && userAccuracyMeters !== undefined
-      ? `±${userAccuracyMeters}m`
-      : 'Manual Pin';
+    const accText =
+      userAccuracyMeters !== null && userAccuracyMeters !== undefined
+        ? `±${userAccuracyMeters}m`
+        : 'Manual Pin';
     const areaHtml = userAreaLabel
       ? `<div style="font-weight:600;color:#0f172a;margin-top:2px;">${escapeHtml(userAreaLabel)}</div>`
       : '';
@@ -537,19 +648,19 @@ export function TransitMap3D({
   }, [focusedPoint, is3D]);
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-slate-900">
-      <div ref={containerRef} className="h-full w-full" />
+    <div className="relative h-full min-h-[520px] w-full overflow-hidden bg-slate-200">
+      <div ref={containerRef} className="h-full min-h-[520px] w-full" />
 
       {/* Top-Right Glassmorphic 3D HUD Controls */}
       <div className="absolute right-3 top-3 z-20 flex flex-wrap items-center justify-end gap-2">
-        {/* Vector Style Switcher */}
-        <div className="inline-flex items-center gap-1 rounded-xl border border-white/20 bg-slate-900/80 p-1 text-white shadow-lg backdrop-blur-md">
+        {/* Hybrid Vector / Raster Style Switcher */}
+        <div className="inline-flex items-center gap-1 rounded-xl border border-white/20 bg-slate-900/85 p-1 text-white shadow-lg backdrop-blur-md">
           <Layers className="ml-1.5 h-3.5 w-3.5 text-slate-300" />
           {(Object.keys(STYLES) as MapTheme[]).map((key) => (
             <button
               key={key}
               type="button"
-              onClick={() => setMapTheme(key)}
+              onClick={() => handleSelectTheme(key)}
               className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
                 mapTheme === key
                   ? 'bg-indigo-500 text-white shadow-xs'
@@ -569,7 +680,7 @@ export function TransitMap3D({
           className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-lg backdrop-blur-md transition ${
             is3D
               ? 'border-indigo-400/50 bg-indigo-600/90 text-white'
-              : 'border-white/20 bg-slate-900/80 text-slate-200 hover:bg-slate-800'
+              : 'border-white/20 bg-slate-900/85 text-slate-200 hover:bg-slate-800'
           }`}
         >
           <Box className="h-3.5 w-3.5" />
@@ -584,7 +695,7 @@ export function TransitMap3D({
           className={`flex h-9 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold shadow-lg backdrop-blur-md transition ${
             setLocationMode
               ? 'border-blue-400 bg-blue-600 text-white'
-              : 'border-white/20 bg-slate-900/80 text-slate-200 hover:bg-slate-800'
+              : 'border-white/20 bg-slate-900/85 text-slate-200 hover:bg-slate-800'
           }`}
         >
           <MousePointerClick className="h-3.5 w-3.5" />
@@ -605,15 +716,22 @@ export function TransitMap3D({
         </button>
       </div>
 
+      {/* Auto-Fallback Notification */}
+      {fallbackNotice && (
+        <div className="pointer-events-none absolute left-1/2 top-14 z-20 -translate-x-1/2 rounded-full border border-slate-700 bg-slate-900/90 px-3.5 py-1 text-[11px] font-semibold text-slate-100 shadow-xl backdrop-blur-md">
+          Switched to OSM Raster tiles for reliable map display
+        </div>
+      )}
+
       {/* Set Location Active Banner */}
       {setLocationMode && (
-        <div className="pointer-events-none absolute left-1/2 top-14 z-20 -translate-x-1/2 rounded-full border border-blue-400/40 bg-blue-600/95 px-3.5 py-1 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
-          Click anywhere on the 3D map to drop your blue pin
+        <div className="pointer-events-none absolute left-1/2 top-24 z-20 -translate-x-1/2 rounded-full border border-blue-400/40 bg-blue-600/95 px-3.5 py-1 text-xs font-semibold text-white shadow-xl backdrop-blur-md">
+          Click anywhere on the map to drop your blue pin
         </div>
       )}
 
       {/* Bottom-Left Glassmorphic Legend */}
-      <div className="absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-3 rounded-xl border border-white/15 bg-slate-900/80 px-3 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg backdrop-blur-md">
+      <div className="absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-3 rounded-xl border border-white/15 bg-slate-900/85 px-3 py-1.5 text-[11px] font-medium text-slate-200 shadow-lg backdrop-blur-md">
         <span className="flex items-center gap-1.5">
           <Compass className="h-3.5 w-3.5 text-indigo-400" />
           WebGL 3D

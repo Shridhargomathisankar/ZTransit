@@ -107,10 +107,12 @@ export async function fetchLiveVehicles(params: {
 export async function fetchPlaceSuggestions(params: {
   source: DataSource;
   q: string;
+  mode?: 'transit' | 'trip';
   signal?: AbortSignal;
 }): Promise<ApiResponse<PlaceSuggestion[]>> {
+  const endpoint = params.mode === 'trip' ? '/api/trip-suggest' : '/api/suggest';
   const qs = new URLSearchParams({ source: params.source, q: params.q });
-  const response = await fetch(`/api/suggest?${qs.toString()}`, {
+  const response = await fetch(`${endpoint}?${qs.toString()}`, {
     headers: { Accept: 'application/json' },
     signal: params.signal,
   });
@@ -121,7 +123,10 @@ export async function fetchTripBudget(params: {
   from: string;
   to: string;
   budget?: number | null;
+  bikeType: 'petrol' | 'ev';
   bikeMileage: number;
+  bikeRange: number;
+  bikeBatteryKwh: number;
   petrolPrice: number;
   dieselPrice: number;
   carType: 'petrol' | 'diesel' | 'ev';
@@ -133,7 +138,10 @@ export async function fetchTripBudget(params: {
   const qs = new URLSearchParams({
     from: params.from,
     to: params.to,
+    bikeType: params.bikeType,
     bikeMileage: String(params.bikeMileage),
+    bikeRange: String(params.bikeRange),
+    bikeBatteryKwh: String(params.bikeBatteryKwh),
     petrolPrice: String(params.petrolPrice),
     dieselPrice: String(params.dieselPrice),
     carType: params.carType,

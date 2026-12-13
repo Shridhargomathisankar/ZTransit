@@ -9,18 +9,20 @@ async function main() {
   );
   console.log('Postman folders:', postman.item.length, '| schema:', postman.info.schema);
 
-  // 2. Test both Chennai MTC (default) and TfL Live Telemetry endpoints
+  // 2. Test all endpoints
   const endpoints: Array<[string, Record<string, string>]> = [
     ['/api/health', {}],
     ['/api/suggest', { source: 'chennai', q: 'Anna' }],
+    ['/api/trip-suggest', { q: 'Jaipur' }],
     ['/api/reverse-geocode', { lat: '12.9249', lon: '80.1275' }],
-    ['/api/trip-budget', { from: 'Tambaram', to: 'T. Nagar', budget: '150', carType: 'ev' }],
-    ['/api/trip-budget', { from: 'Chennai Central', to: 'Madurai', budget: '1200' }],
+    ['/api/trip-budget', { from: 'Tambaram', to: 'T. Nagar', budget: '150', bikeType: 'ev' }],
+    ['/api/trip-budget', { from: 'Chennai Central', to: 'Bengaluru', budget: '1500' }],
+    ['/api/trip-budget', { from: 'Mumbai', to: 'Goa', budget: '3500', bikeType: 'ev', carType: 'ev' }],
     ['/api/routes', { source: 'chennai' }],
     ['/api/routes/21G/sequence', { source: 'chennai', direction: 'outbound' }],
     ['/api/stops', { source: 'chennai', q: 'Anna Nagar' }],
     ['/api/stops/mtc-tambaram/arrivals', { source: 'chennai' }],
-    ['/api/journey', { source: 'chennai', from: 'Anna Nagar', to: 'Velachery' }],
+    ['/api/journey', { source: 'chennai', from: 'Tambaram', to: 'T. Nagar' }],
     ['/api/live/21G', { source: 'chennai' }],
     ['/api/routes', { source: 'tfl', q: '24' }],
     ['/api/routes/24/sequence', { source: 'tfl', direction: 'outbound' }],
@@ -34,16 +36,34 @@ async function main() {
     const res = await dispatchTransitRequest(path, query);
     const b = res.body as Record<string, unknown>;
     const data = b.data as unknown;
-    const meta = b.meta as { statusCode?: number; latencyMs?: number; authStatus?: string } | undefined;
-    const count = Array.isArray(data)
-      ? data.length
-      : data && typeof data === 'object' && 'stops' in data
-        ? (data as { stops: unknown[] }).stops.length
-        : (b.status ?? 'ok');
+    const meta = b.meta as { statusCode?: number; latencyMs?: number } | undefined;
 
-    console.log(
-      `${path} (${query.source || 'health'}) -> HTTP ${res.status} | ok: ${b.ok ?? true} | count/status: ${count} | meta: ${meta?.statusCode ?? '-'} ${meta?.latencyMs ?? '-'}ms`
-    );
+    if (path === '/api/trip-budget' && data && typeof data === 'object') {
+      const tb = data as {
+        origin?: { name: string };
+        destination?: { name: string };
+        roadDistanceKm?: number;
+        modes?: Array<{ mode: string; subtitle: string; totalCostInr: number }>;
+      };
+      const bike = tb.modes?.find((m) => m.mode === 'bike');
+      console.log(
+        `${path} (${tb.origin?.name} -> ${tb.destination?.name}) -> HTTP ${res.status} | road: ${tb.roadDistanceKm}km | bike: ${bike?.subtitle} ₹${bike?.totalCostInr}`
+      );
+      if ((tb.roadDistanceKm ?? 0) < 5) {
+        console.error('ERROR: Unexpectedly short distance!', tb.origin, tb.destination);
+        failures++;
+      }
+    } else {
+      const count = Array.isArray(data)
+        ? data.length
+        : data && typeof data === 'object' && 'stops' in data
+          ? (data as { stops: unknown[] }).stops.length
+          : (b.status ?? 'ok');
+
+      console.log(
+        `${path} (${query.source || query.q || 'core'}) -> HTTP ${res.status} | ok: ${b.ok ?? true} | count/status: ${count} | meta: ${meta?.statusCode ?? '-'} ${meta?.latencyMs ?? '-'}ms`
+      );
+    }
 
     if (res.status !== 200) {
       failures++;

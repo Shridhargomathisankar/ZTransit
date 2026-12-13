@@ -2,6 +2,7 @@ import type {
   ApiMeta,
   ApiResponse,
   AuthStatus,
+  BikeFuelType,
   CarFuelType,
   DataSource,
   HealthStatus,
@@ -666,6 +667,34 @@ async function geocodeChennaiPhoton(query: string): Promise<{
   return { place: null, meta: ext.meta };
 }
 
+function matchCatalogPlace<T extends { name: string; lat: number; lon: number }>(
+  input: string,
+  list: T[]
+): T | undefined {
+  const q = input.trim().toLowerCase().replace(/\./g, '');
+  if (!q) return undefined;
+
+  // 1. Exact or prefix match first
+  const exact = list.find((s) => s.name.toLowerCase().replace(/\./g, '') === q);
+  if (exact) return exact;
+
+  // 2. Substring match on normalized name (require >= 2 chars)
+  if (q.length >= 2) {
+    const sub = list.find((s) => s.name.toLowerCase().replace(/\./g, '').includes(q));
+    if (sub) return sub;
+  }
+
+  // 3. Query contains a significant token (>= 3 chars) of the catalog name
+  return list.find((s) => {
+    const tokens = s.name
+      .toLowerCase()
+      .replace(/\./g, '')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3);
+    return tokens.some((t) => q.includes(t));
+  });
+}
+
 async function resolveChennaiPlace(
   input: string
 ): Promise<{ name: string; lat: number; lon: number } | null> {
@@ -680,12 +709,8 @@ async function resolveChennaiPlace(
     };
   }
 
-  // 2. Exact or tight match in Chennai MTC stop catalog
-  const q = trimmed.toLowerCase().replace(/\./g, '');
-  const matchedStop = CHENNAI_STOPS.find((s) => {
-    const normalized = s.name.toLowerCase().replace(/\./g, '');
-    return normalized.includes(q) || q.includes(normalized.split(' ')[0]);
-  });
+  // 2. Exact or safe token match in Chennai MTC stop catalog
+  const matchedStop = matchCatalogPlace(trimmed, CHENNAI_STOPS);
   if (matchedStop) {
     return { name: matchedStop.name, lat: matchedStop.lat, lon: matchedStop.lon };
   }
@@ -1780,10 +1805,17 @@ const RAIL_STATIONS = [
   { name: 'Tiruchirappalli Jn (TPJ)', lat: 10.7905, lon: 78.6852 },
   { name: 'Madurai Jn (MDU)', lat: 9.9195, lon: 78.1108 },
   { name: 'Coimbatore Jn (CBE)', lat: 10.9974, lon: 76.9667 },
+  { name: 'Udagamandalam / Ooty (UAM)', lat: 11.4064, lon: 76.6932 },
   { name: 'Bengaluru City (SBC)', lat: 12.9784, lon: 77.5714 },
-  { name: 'Secunderabad Jn (SC)', lat: 17.4344, lon: 78.5013 },
+  { name: 'Ernakulam / Kochi (ERS)', lat: 9.9685, lon: 76.2912 },
+  { name: 'Secunderabad / Hyderabad (SC)', lat: 17.4344, lon: 78.5013 },
+  { name: 'Madgaon / Goa (MAO)', lat: 15.2689, lon: 73.9693 },
+  { name: 'Pune Jn (PUNE)', lat: 18.5289, lon: 73.8744 },
   { name: 'Mumbai CSMT (CSMT)', lat: 18.9398, lon: 72.8355 },
+  { name: 'Ahmedabad Jn (ADI)', lat: 23.0264, lon: 72.6008 },
+  { name: 'Jaipur Jn (JP)', lat: 26.9196, lon: 75.7878 },
   { name: 'New Delhi (NDLS)', lat: 28.6429, lon: 77.2191 },
+  { name: 'Howrah / Kolkata (HWH)', lat: 22.5839, lon: 88.3426 },
 ];
 
 const AIRPORTS = [
@@ -1795,8 +1827,12 @@ const AIRPORTS = [
   { code: 'BLR', name: 'Bengaluru Kempegowda (BLR)', lat: 13.1986, lon: 77.7066 },
   { code: 'HYD', name: 'Hyderabad RGIA (HYD)', lat: 17.2403, lon: 78.4294 },
   { code: 'COK', name: 'Kochi Intl (COK)', lat: 10.1520, lon: 76.4019 },
+  { code: 'GOI', name: 'Goa Dabolim (GOI)', lat: 15.3808, lon: 73.8314 },
+  { code: 'PNQ', name: 'Pune Intl (PNQ)', lat: 18.5821, lon: 73.9197 },
   { code: 'BOM', name: 'Mumbai CSMIA (BOM)', lat: 19.0896, lon: 72.8656 },
+  { code: 'JAI', name: 'Jaipur Intl (JAI)', lat: 26.8242, lon: 75.8122 },
   { code: 'DEL', name: 'Delhi IGI (DEL)', lat: 28.5562, lon: 77.1000 },
+  { code: 'CCU', name: 'Kolkata Netaji Subhas (CCU)', lat: 22.6547, lon: 88.4467 },
   { code: 'LHR', name: 'London Heathrow (LHR)', lat: 51.4700, lon: -0.4543 },
 ];
 
@@ -1876,34 +1912,38 @@ async function resolveBudgetPlace(
     };
   }
 
-  const q = trimmed.toLowerCase().replace(/\./g, '');
-  const stopMatch = CHENNAI_STOPS.find((s) => {
-    const norm = s.name.toLowerCase().replace(/\./g, '');
-    return norm.includes(q) || q.includes(norm.split(' ')[0]);
-  });
+  // Exact or safe token match on local Chennai MTC hubs, major Rail stations, and Airports
+  const stopMatch = matchCatalogPlace(trimmed, CHENNAI_STOPS);
   if (stopMatch) return { name: stopMatch.name, lat: stopMatch.lat, lon: stopMatch.lon };
 
-  const railMatch = RAIL_STATIONS.find((s) => s.name.toLowerCase().includes(q));
+  const railMatch = matchCatalogPlace(trimmed, RAIL_STATIONS);
   if (railMatch) return { name: railMatch.name, lat: railMatch.lat, lon: railMatch.lon };
 
+  const q = trimmed.toLowerCase();
   const airMatch = AIRPORTS.find(
-    (a) => a.name.toLowerCase().includes(q) || a.code.toLowerCase() === q
+    (a) => a.code.toLowerCase() === q || a.name.toLowerCase().includes(q)
   );
   if (airMatch) return { name: airMatch.name, lat: airMatch.lat, lon: airMatch.lon };
 
-  // Photon global search biased to Chennai
+  // Pan-India Photon search (centered on geographic center of India, no Chennai bounding lock)
   try {
-    const url = `${PHOTON_BASE_URL}/?q=${encodeURIComponent(trimmed)}&lat=13.0827&lon=80.2707&limit=5`;
+    const url = `${PHOTON_BASE_URL}/?q=${encodeURIComponent(trimmed)}&limit=6&lat=20.5937&lon=78.9629`;
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (res.ok) {
       const json = (await res.json()) as {
         features?: Array<{
           geometry?: { coordinates?: unknown };
-          properties?: { name?: string; city?: string; country?: string };
+          properties?: { name?: string; city?: string; state?: string; country?: string };
         }>;
       };
       const feat =
-        json.features?.find((f) => f.properties?.country === 'India') || json.features?.[0];
+        json.features?.find(
+          (f) =>
+            f.properties?.country === 'India' &&
+            f.properties?.name?.toLowerCase() === q
+        ) ||
+        json.features?.find((f) => f.properties?.country === 'India') ||
+        json.features?.[0];
       const pair = parseCoordsPair(feat?.geometry?.coordinates);
       if (pair) {
         return {
@@ -1914,16 +1954,23 @@ async function resolveBudgetPlace(
       }
     }
   } catch {
-    // fallback to Nominatim
+    // fallback to Nominatim India
   }
 
+  // Pan-India Nominatim search (countrycodes=in)
   try {
-    const url = `${NOMINATIM_BASE_URL}/search?q=${encodeURIComponent(trimmed)}&format=json&limit=1`;
+    const url = `${NOMINATIM_BASE_URL}/search?q=${encodeURIComponent(
+      trimmed
+    )}&countrycodes=in&format=json&limit=5`;
     const res = await fetch(url, {
       headers: { 'User-Agent': 'ZTransit-PublicTransportAssistant/1.0' },
     });
     if (res.ok) {
-      const rows = (await res.json()) as Array<{ display_name?: string; lat?: string; lon?: string }>;
+      const rows = (await res.json()) as Array<{
+        display_name?: string;
+        lat?: string;
+        lon?: string;
+      }>;
       if (rows[0]?.lat && rows[0]?.lon) {
         return {
           name: rows[0].display_name?.split(',')[0] || trimmed,
@@ -1939,11 +1986,151 @@ async function resolveBudgetPlace(
   return null;
 }
 
+export async function getTripSuggestions(params: {
+  q?: string;
+}): Promise<ApiResponse<PlaceSuggestion[]>> {
+  const query = (params.q || '').trim();
+  if (query.length < 2) {
+    return {
+      ok: true,
+      data: [],
+      meta: {
+        provider: 'chennai',
+        endpoint: '',
+        method: 'GET',
+        statusCode: 200,
+        latencyMs: 0,
+        authStatus: 'anonymous',
+        timestamp: new Date().toISOString(),
+        rawPayload: [],
+      },
+    };
+  }
+
+  const qLower = query.toLowerCase().replace(/\./g, '');
+  const localMatches: PlaceSuggestion[] = [];
+
+  for (const s of CHENNAI_STOPS) {
+    if (s.name.toLowerCase().replace(/\./g, '').includes(qLower)) {
+      localMatches.push({
+        id: s.id,
+        label: s.name,
+        sublabel: 'Chennai MTC Hub',
+        kind: 'stop',
+        lat: s.lat,
+        lon: s.lon,
+      });
+    }
+  }
+
+  for (const r of RAIL_STATIONS) {
+    if (r.name.toLowerCase().includes(qLower)) {
+      localMatches.push({
+        id: `rail-${r.name}`,
+        label: r.name,
+        sublabel: 'Indian Railways Station',
+        kind: 'stop',
+        lat: r.lat,
+        lon: r.lon,
+      });
+    }
+  }
+
+  const photonUrl = `${PHOTON_BASE_URL}/?q=${encodeURIComponent(query)}&limit=6&lat=20.5937&lon=78.9629`;
+  const ext = await fetchExternalJson('chennai', photonUrl, {
+    authStatus: 'anonymous',
+    note: `Pan-India Photon OSM autocomplete for "${query}"`,
+  });
+
+  const payload = ext.data as {
+    features?: Array<{
+      geometry?: { coordinates?: unknown };
+      properties?: {
+        osm_id?: number;
+        name?: string;
+        street?: string;
+        district?: string;
+        city?: string;
+        state?: string;
+        country?: string;
+      };
+    }>;
+  };
+
+  const remoteSuggestions: PlaceSuggestion[] = [];
+  for (const feat of payload?.features || []) {
+    const pair = parseCoordsPair(feat.geometry?.coordinates);
+    if (!pair) continue;
+    const [lon, lat] = pair;
+    const props = feat.properties || {};
+    if (props.country && props.country !== 'India') continue;
+    const label = props.name || props.city || props.district || query;
+    if (localMatches.some((s) => s.label.toLowerCase() === label.toLowerCase())) continue;
+    if (remoteSuggestions.some((s) => s.label.toLowerCase() === label.toLowerCase())) continue;
+    const sublabel = [props.district, props.city, props.state].filter(
+      (v, i, a) => v && v !== label && a.indexOf(v) === i
+    ).join(', ');
+    remoteSuggestions.push({
+      id: `in-osm-${props.osm_id || `${lat}-${lon}`}`,
+      label,
+      sublabel: sublabel || 'India',
+      kind: 'place',
+      lat,
+      lon,
+    });
+  }
+
+  // Fallback to Nominatim countrycodes=in if Photon returned no Indian matches
+  if (remoteSuggestions.length === 0 && localMatches.length === 0) {
+    const nomUrl = `${NOMINATIM_BASE_URL}/search?q=${encodeURIComponent(
+      query
+    )}&countrycodes=in&format=json&limit=5`;
+    const nomExt = await fetchExternalJson('chennai', nomUrl, {
+      headers: { 'User-Agent': 'ZTransit-PublicTransportAssistant/1.0' },
+      authStatus: 'anonymous',
+      note: `Pan-India Nominatim fallback for "${query}"`,
+    });
+    if (nomExt.ok && Array.isArray(nomExt.data)) {
+      for (const row of nomExt.data as Array<{
+        place_id?: number;
+        display_name?: string;
+        lat?: string;
+        lon?: string;
+      }>) {
+        if (!row.lat || !row.lon) continue;
+        const parts = (row.display_name || query).split(',').map((p) => p.trim());
+        remoteSuggestions.push({
+          id: `in-nom-${row.place_id || row.lat}`,
+          label: parts[0] || query,
+          sublabel: parts.slice(1, 3).join(', ') || 'India',
+          kind: 'place',
+          lat: Number(row.lat),
+          lon: Number(row.lon),
+        });
+      }
+      return {
+        ok: true,
+        data: remoteSuggestions.slice(0, 7),
+        meta: nomExt.meta,
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    data: [...localMatches.slice(0, 3), ...remoteSuggestions].slice(0, 8),
+    meta: ext.meta,
+  };
+}
+
 export async function getTripBudget(params: {
   from: string;
   to: string;
   budget?: string;
+  bikeType?: string;
   bikeMileage?: string;
+  bikeRange?: string;
+  bikeBatteryKwh?: string;
   petrolPrice?: string;
   dieselPrice?: string;
   carType?: string;
@@ -2015,7 +2202,10 @@ export async function getTripBudget(params: {
   const maxBudgetRaw = params.budget !== undefined && params.budget !== '' ? Number(params.budget) : NaN;
   const maxBudgetInr = !Number.isNaN(maxBudgetRaw) && maxBudgetRaw > 0 ? maxBudgetRaw : null;
 
+  const bikeType: BikeFuelType = params.bikeType === 'ev' ? 'ev' : 'petrol';
   const bikeMileage = Math.max(10, Number(params.bikeMileage) || 45);
+  const bikeRange = Math.max(20, Number(params.bikeRange) || 110);
+  const bikeBatteryKwh = Math.max(0.5, Number(params.bikeBatteryKwh) || 3.4);
   const petrolPrice = Math.max(1, Number(params.petrolPrice) || 100.75);
   const dieselPrice = Math.max(1, Number(params.dieselPrice) || 92.34);
   const carType: CarFuelType =
@@ -2030,10 +2220,41 @@ export async function getTripBudget(params: {
     { name: destination.name, lat: destination.lat, lon: destination.lon, role: 'destination' as const },
   ];
 
-  // 1. Bike
-  const bikeFuelLiters = +(roadDistanceKm / bikeMileage).toFixed(2);
-  const bikeCost = Math.max(5, Math.round(bikeFuelLiters * petrolPrice));
-  const bikeDuration = Math.max(5, Math.round(baseDriveMin * 0.92 + Math.floor(roadDistanceKm / 120) * 15));
+  // 1. Bike (Petrol vs EV Scooter/Bike)
+  let bikeCost = 0;
+  let bikeCo2Kg = 0;
+  let bikeSubtitle = '';
+  let bikeEfficiencyLabel = '';
+  let bikeBreakdown: Array<{ label: string; value: string }> = [];
+  let bikeDuration = Math.max(5, Math.round(baseDriveMin * 0.92 + Math.floor(roadDistanceKm / 120) * 15));
+
+  if (bikeType === 'ev') {
+    const kmPerKwh = +(bikeRange / bikeBatteryKwh).toFixed(2);
+    const kwhUsed = +(roadDistanceKm / kmPerKwh).toFixed(2);
+    const chargingStops = Math.max(0, Math.ceil(roadDistanceKm / bikeRange) - 1);
+    bikeCost = Math.max(3, Math.round(kwhUsed * evTariff));
+    bikeCo2Kg = +(kwhUsed * 0.71).toFixed(2);
+    bikeSubtitle = `EV • ${bikeRange} km range`;
+    bikeEfficiencyLabel = `EV • ${bikeRange} km range (${bikeBatteryKwh} kWh)`;
+    bikeDuration += chargingStops * 45;
+    bikeBreakdown = [
+      { label: 'Energy Used', value: `${kwhUsed} kWh` },
+      { label: 'Charging Stops', value: `${chargingStops} stop${chargingStops === 1 ? '' : 's'}` },
+      { label: 'Tariff', value: `₹${evTariff.toFixed(2)}/kWh` },
+      { label: 'Road Distance', value: `${roadDistanceKm} km` },
+    ];
+  } else {
+    const bikeFuelLiters = +(roadDistanceKm / bikeMileage).toFixed(2);
+    bikeCost = Math.max(5, Math.round(bikeFuelLiters * petrolPrice));
+    bikeCo2Kg = +(bikeFuelLiters * 2.31).toFixed(2);
+    bikeSubtitle = `Petrol • ${bikeMileage} km/L`;
+    bikeEfficiencyLabel = `Petrol • ${bikeMileage} km/L`;
+    bikeBreakdown = [
+      { label: 'Fuel Needed', value: `${bikeFuelLiters} L` },
+      { label: 'Petrol Rate', value: `₹${petrolPrice.toFixed(2)}/L` },
+      { label: 'Road Distance', value: `${roadDistanceKm} km` },
+    ];
+  }
 
   // 2. Car (Petrol / Diesel / EV)
   let carCost = 0;
@@ -2108,22 +2329,18 @@ export async function getTripBudget(params: {
   const rawModes: TripModeOption[] = [
     {
       mode: 'bike',
-      label: 'Two-Wheeler / Bike',
-      subtitle: `${bikeMileage} km/L · ₹${petrolPrice.toFixed(2)}/L Petrol`,
+      label: bikeType === 'ev' ? 'Two-Wheeler (EV Scooter)' : 'Two-Wheeler / Bike',
+      subtitle: bikeSubtitle,
       totalCostInr: bikeCost,
       durationMinutes: bikeDuration,
       distanceKm: roadDistanceKm,
       transfers: 0,
-      co2Kg: +(bikeFuelLiters * 2.31).toFixed(2),
-      efficiencyLabel: `${bikeMileage} km/L`,
+      co2Kg: bikeCo2Kg,
+      efficiencyLabel: bikeEfficiencyLabel,
       withinBudget: maxBudgetInr === null || bikeCost <= maxBudgetInr,
       overBudgetByInr: maxBudgetInr !== null ? Math.max(0, bikeCost - maxBudgetInr) : 0,
       badges: [],
-      breakdown: [
-        { label: 'Fuel Needed', value: `${bikeFuelLiters} L` },
-        { label: 'Petrol Rate', value: `₹${petrolPrice.toFixed(2)}/L` },
-        { label: 'Road Distance', value: `${roadDistanceKm} km` },
-      ],
+      breakdown: bikeBreakdown,
       geometry: osrm.polyline,
       waypoints: waypointsBase,
     },
@@ -2414,7 +2631,10 @@ export async function dispatchTransitRequest(
       from: query.from || '',
       to: query.to || '',
       budget: query.budget,
+      bikeType: query.bikeType,
       bikeMileage: query.bikeMileage,
+      bikeRange: query.bikeRange,
+      bikeBatteryKwh: query.bikeBatteryKwh,
       petrolPrice: query.petrolPrice,
       dieselPrice: query.dieselPrice,
       carType: query.carType,
@@ -2424,6 +2644,11 @@ export async function dispatchTransitRequest(
       evTariff: query.evTariff,
     });
     return { status: res.ok ? 200 : res.meta.statusCode || 400, body: res };
+  }
+
+  if (path === '/trip-suggest') {
+    const res = await getTripSuggestions({ q: query.q });
+    return { status: res.ok ? 200 : res.meta.statusCode || 500, body: res };
   }
 
   if (path === '/reverse-geocode') {

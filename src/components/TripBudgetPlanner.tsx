@@ -21,6 +21,7 @@ import { fetchTripBudget } from '../services/transitApi.ts';
 import { PlaceAutocomplete } from './PlaceAutocomplete.tsx';
 import type {
   ApiMeta,
+  BikeFuelType,
   CarFuelType,
   DataSource,
   TripBadge,
@@ -36,9 +37,11 @@ interface TripBudgetPlannerProps {
 }
 
 const PRESET_TRIPS = [
+  { label: 'Chennai → Bengaluru (₹1,500)', from: 'Chennai Central', to: 'Bengaluru', budget: '1500' },
+  { label: 'Chennai → Madurai (₹1,200)', from: 'Chennai Central', to: 'Madurai', budget: '1200' },
+  { label: 'Mumbai → Goa (₹3,500)', from: 'Mumbai', to: 'Goa', budget: '3500' },
+  { label: 'Delhi → Jaipur (₹1,000)', from: 'New Delhi', to: 'Jaipur', budget: '1000' },
   { label: 'Tambaram → T. Nagar (₹150)', from: 'Tambaram', to: 'T. Nagar', budget: '150' },
-  { label: 'Chennai → Bengaluru (₹1200)', from: 'Chennai Central', to: 'Bengaluru', budget: '1200' },
-  { label: 'Chennai → Madurai (₹3500)', from: 'Chennai Central', to: 'Madurai', budget: '3500' },
 ];
 
 function ModeIcon({ mode, className = 'h-4 w-4' }: { mode: TripModeId; className?: string }) {
@@ -79,15 +82,20 @@ export function TripBudgetPlanner({
   onApiMeta,
   onModeSelected,
 }: TripBudgetPlannerProps) {
-  const [from, setFrom] = useState('Tambaram');
-  const [to, setTo] = useState('T. Nagar');
-  const [budgetStr, setBudgetStr] = useState('150');
+  const [from, setFrom] = useState('Chennai Central');
+  const [to, setTo] = useState('Bengaluru');
+  const [budgetStr, setBudgetStr] = useState('1500');
 
-  // Vehicle Configurator State
+  // Vehicle Configurator State (Bike Petrol/EV + Car Petrol/Diesel/EV)
   const [configOpen, setConfigOpen] = useState(false);
+  const [bikeType, setBikeType] = useState<BikeFuelType>('petrol');
   const [bikeMileage, setBikeMileage] = useState(45);
+  const [bikeRange, setBikeRange] = useState(110);
+  const [bikeBatteryKwh, setBikeBatteryKwh] = useState(3.4);
+
   const [petrolPrice, setPetrolPrice] = useState(100.75);
   const [dieselPrice, setDieselPrice] = useState(92.34);
+
   const [carType, setCarType] = useState<CarFuelType>('petrol');
   const [carMileage, setCarMileage] = useState(16);
   const [evRangeKm, setEvRangeKm] = useState(320);
@@ -112,7 +120,10 @@ export function TripBudgetPlanner({
         from: origin,
         to: dest,
         budget: parsedBudget,
+        bikeType,
         bikeMileage,
+        bikeRange,
+        bikeBatteryKwh,
         petrolPrice,
         dieselPrice,
         carType,
@@ -144,7 +155,7 @@ export function TripBudgetPlanner({
   };
 
   useEffect(() => {
-    runBudgetEngine('Tambaram', 'T. Nagar', '150');
+    runBudgetEngine('Chennai Central', 'Bengaluru', '1500');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -171,16 +182,17 @@ export function TripBudgetPlanner({
         <div className="relative space-y-2">
           <div>
             <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Origin
+              Origin (Pan-India)
             </label>
             <PlaceAutocomplete
               source={source}
+              mode="trip"
               value={from}
               onChange={setFrom}
               onSelect={(s) => setFrom(s.label)}
               ariaLabel="Trip budget origin"
               focusRingClass="focus:border-emerald-500 focus:ring-emerald-500/20"
-              placeholder="City, area, station, or airport..."
+              placeholder="City, area, railway station, or airport..."
             />
           </div>
 
@@ -195,16 +207,17 @@ export function TripBudgetPlanner({
 
           <div>
             <label className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-500">
-              Destination
+              Destination (Pan-India)
             </label>
             <PlaceAutocomplete
               source={source}
+              mode="trip"
               value={to}
               onChange={setTo}
               onSelect={(s) => setTo(s.label)}
               ariaLabel="Trip budget destination"
               focusRingClass="focus:border-indigo-500 focus:ring-indigo-500/20"
-              placeholder="e.g. T. Nagar, Bengaluru, Madurai..."
+              placeholder="e.g. Bengaluru, Goa, Madurai, T. Nagar..."
             />
           </div>
         </div>
@@ -222,7 +235,7 @@ export function TripBudgetPlanner({
                 min={0}
                 value={budgetStr}
                 onChange={(e) => setBudgetStr(e.target.value)}
-                placeholder="Optional cap (e.g. 500)"
+                placeholder="Optional cap (e.g. 1500)"
                 className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-2.5 font-mono text-xs font-semibold text-slate-900 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
               />
             </div>
@@ -236,7 +249,7 @@ export function TripBudgetPlanner({
             >
               <span className="flex items-center gap-1.5">
                 <SlidersHorizontal className="h-3.5 w-3.5 text-indigo-600" />
-                Vehicle
+                Vehicles
               </span>
               {configOpen ? (
                 <ChevronUp className="h-3.5 w-3.5 text-slate-400" />
@@ -249,38 +262,101 @@ export function TripBudgetPlanner({
 
         {/* Collapsible Vehicle Profile Configurator */}
         {configOpen && (
-          <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 text-xs">
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-[10px] font-semibold text-slate-500">
-                  Bike Mileage (km/L)
-                </label>
-                <input
-                  type="number"
-                  min={10}
-                  value={bikeMileage}
-                  onChange={(e) => setBikeMileage(Number(e.target.value) || 45)}
-                  className="w-full rounded-lg border border-slate-200 px-2 py-1 font-mono text-xs"
-                />
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-3 text-xs">
+            {/* Two-Wheeler / Bike Petrol vs EV */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase text-slate-500">
+                  Two-Wheeler / Bike
+                </span>
+                <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+                  {(['petrol', 'ev'] as BikeFuelType[]).map((bt) => (
+                    <button
+                      key={bt}
+                      type="button"
+                      onClick={() => setBikeType(bt)}
+                      className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase transition ${
+                        bikeType === bt
+                          ? 'bg-amber-500 text-white'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {bt}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block text-[10px] font-semibold text-slate-500">
-                  Petrol Price (₹/L)
-                </label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={1}
-                  value={petrolPrice}
-                  onChange={(e) => setPetrolPrice(Number(e.target.value) || 100.75)}
-                  className="w-full rounded-lg border border-slate-200 px-2 py-1 font-mono text-xs"
-                />
-              </div>
+
+              {bikeType === 'ev' ? (
+                <div className="grid grid-cols-3 gap-1.5">
+                  <div>
+                    <label className="mb-0.5 block text-[10px] text-slate-500">Range (km)</label>
+                    <input
+                      type="number"
+                      min={20}
+                      value={bikeRange}
+                      onChange={(e) => setBikeRange(Number(e.target.value) || 110)}
+                      className="w-full rounded-lg border border-slate-200 px-2 py-1 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10px] text-slate-500">Battery (kWh)</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={0.5}
+                      value={bikeBatteryKwh}
+                      onChange={(e) => setBikeBatteryKwh(Number(e.target.value) || 3.4)}
+                      className="w-full rounded-lg border border-slate-200 px-2 py-1 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10px] text-slate-500">₹/kWh</label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min={1}
+                      value={evTariff}
+                      onChange={(e) => setEvTariff(Number(e.target.value) || 8.5)}
+                      className="w-full rounded-lg border border-slate-200 px-2 py-1 font-mono text-xs"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-0.5 block text-[10px] text-slate-500">
+                      Mileage (km/L)
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      value={bikeMileage}
+                      onChange={(e) => setBikeMileage(Number(e.target.value) || 45)}
+                      className="w-full rounded-lg border border-slate-200 px-2 py-1 font-mono text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10px] text-slate-500">
+                      Petrol Price (₹/L)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={1}
+                      value={petrolPrice}
+                      onChange={(e) => setPetrolPrice(Number(e.target.value) || 100.75)}
+                      className="w-full rounded-lg border border-slate-200 px-2 py-1 font-mono text-xs"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
+            {/* Car Petrol / Diesel / EV */}
             <div className="border-t border-slate-100 pt-2">
               <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[10px] font-bold uppercase text-slate-500">Car Fuel Type</span>
+                <span className="text-[10px] font-bold uppercase text-slate-500">Car Powertrain</span>
                 <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
                   {(['petrol', 'diesel', 'ev'] as CarFuelType[]).map((ft) => (
                     <button
@@ -347,7 +423,7 @@ export function TripBudgetPlanner({
                       className="w-full rounded-lg border border-slate-200 px-2 py-1 font-mono text-xs"
                     />
                   </div>
-                  {carType === 'diesel' && (
+                  {carType === 'diesel' ? (
                     <div>
                       <label className="mb-0.5 block text-[10px] text-slate-500">
                         Diesel Price (₹/L)
@@ -358,6 +434,20 @@ export function TripBudgetPlanner({
                         min={1}
                         value={dieselPrice}
                         onChange={(e) => setDieselPrice(Number(e.target.value) || 92.34)}
+                        className="w-full rounded-lg border border-slate-200 px-2 py-1 font-mono text-xs"
+                      />
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="mb-0.5 block text-[10px] text-slate-500">
+                        Petrol Price (₹/L)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min={1}
+                        value={petrolPrice}
+                        onChange={(e) => setPetrolPrice(Number(e.target.value) || 100.75)}
                         className="w-full rounded-lg border border-slate-200 px-2 py-1 font-mono text-xs"
                       />
                     </div>
@@ -388,7 +478,7 @@ export function TripBudgetPlanner({
         </button>
       </form>
 
-      {/* Presets */}
+      {/* Pan-India + Local Preset Chips */}
       <div className="flex flex-wrap gap-1.5">
         {PRESET_TRIPS.map((p) => (
           <button
@@ -416,12 +506,12 @@ export function TripBudgetPlanner({
       {/* Distance Summary Strip */}
       {result && (
         <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900 px-3 py-2 text-xs text-slate-100">
-          <div>
+          <div className="min-w-0 truncate">
             <span className="font-semibold text-white">{result.origin.name}</span>
             <span className="mx-1.5 text-slate-400">→</span>
             <span className="font-semibold text-white">{result.destination.name}</span>
           </div>
-          <span className="rounded-md bg-indigo-500/20 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-300">
+          <span className="ml-2 shrink-0 rounded-md bg-indigo-500/20 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-300">
             {result.roadDistanceKm} km road
           </span>
         </div>
