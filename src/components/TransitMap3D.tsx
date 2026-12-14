@@ -2,10 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import * as maplibregl from 'maplibre-gl';
 import {
-  Box,
   Bus,
   Compass,
-  Eye,
+  Layers,
   LocateFixed,
   Minus,
   MousePointerClick,
@@ -21,7 +20,7 @@ import type {
   TripModeOption,
 } from '../types/transit.ts';
 
-type MapTheme = 'liberty' | 'positron' | 'raster';
+type MapTheme = 'raster' | 'positron';
 
 export interface TransitMap3DProps {
   center: [number, number];
@@ -65,13 +64,10 @@ const RASTER_STYLE: maplibregl.StyleSpecification = {
 };
 
 const STYLES: Record<MapTheme, { label: string; style: string | maplibregl.StyleSpecification }> = {
-  liberty: { label: '3D Liberty', style: 'https://tiles.openfreemap.org/styles/liberty' },
-  positron: { label: 'Positron', style: 'https://tiles.openfreemap.org/styles/positron' },
   raster: { label: 'Raster', style: RASTER_STYLE },
+  positron: { label: 'Positron', style: 'https://tiles.openfreemap.org/styles/positron' },
 };
 
-const TERRAIN_SOURCE_ID = 'terrainSource';
-const BUILDING_3D_LAYER_ID = '3d-buildings';
 const SOURCE_ROUTES_ID = 'ztransit-routes-source';
 const LAYER_GLOW_ID = 'ztransit-routes-glow';
 const LAYER_LINE_ID = 'ztransit-routes-line';
@@ -130,127 +126,17 @@ export function TransitMap3D({
   const onSelectStopRef = useRef(onSelectStop);
   const dataSyncRef = useRef<() => void>(() => {});
 
-  const [mapTheme, setMapTheme] = useState<MapTheme>('liberty');
-  const [cameraMode, setCameraMode] = useState<'eye3d' | 'top2d'>('eye3d');
+  const [mapTheme, setMapTheme] = useState<MapTheme>('raster');
   const [setLocationMode, setSetLocationMode] = useState(false);
 
-  const cameraModeRef = useRef(cameraMode);
-  const mapThemeRef = useRef(mapTheme);
   onLocationChangeRef.current = onLocationChange;
   onSelectStopRef.current = onSelectStop;
-  cameraModeRef.current = cameraMode;
-  mapThemeRef.current = mapTheme;
 
   const activePolylines = routePolylines ?? routes ?? [];
   const activeLegs = journeyLegs ?? journey?.legs ?? [];
   const activeStopId = selectedStopId ?? selectedStop?.id ?? null;
 
-  const apply3DEnvironment = (map: maplibregl.Map, enable3D: boolean, theme: MapTheme) => {
-    const isVector = theme !== 'raster';
-
-    if (isVector && map.getSource('openmaptiles')) {
-      const buildingColorExpr: maplibregl.ExpressionSpecification = [
-        'interpolate',
-        ['linear'],
-        ['coalesce', ['get', 'render_height'], 12],
-        0,
-        '#dbeafe',
-        25,
-        '#93c5fd',
-        60,
-        '#6366f1',
-      ];
-      const buildingHeightExpr: maplibregl.ExpressionSpecification = [
-        'coalesce',
-        ['get', 'render_height'],
-        12,
-      ];
-      const buildingBaseExpr: maplibregl.ExpressionSpecification = [
-        'coalesce',
-        ['get', 'render_min_height'],
-        0,
-      ];
-
-      if (map.getLayer('building-3d')) {
-        try {
-          map.setLayerZoomRange('building-3d', 12, 24);
-          map.setPaintProperty('building-3d', 'fill-extrusion-color', buildingColorExpr);
-          map.setPaintProperty('building-3d', 'fill-extrusion-opacity', enable3D ? 0.92 : 0.3);
-        } catch {
-          // ignore style diffs
-        }
-      } else if (!map.getLayer(BUILDING_3D_LAYER_ID)) {
-        try {
-          map.addLayer({
-            id: BUILDING_3D_LAYER_ID,
-            source: 'openmaptiles',
-            'source-layer': 'building',
-            type: 'fill-extrusion',
-            minzoom: 12,
-            paint: {
-              'fill-extrusion-color': buildingColorExpr,
-              'fill-extrusion-height': buildingHeightExpr,
-              'fill-extrusion-base': buildingBaseExpr,
-              'fill-extrusion-opacity': enable3D ? 0.92 : 0.3,
-            },
-          });
-        } catch {
-          // ignore
-        }
-      } else {
-        try {
-          map.setPaintProperty(
-            BUILDING_3D_LAYER_ID,
-            'fill-extrusion-opacity',
-            enable3D ? 0.92 : 0.3
-          );
-        } catch {
-          // ignore
-        }
-      }
-    }
-
-    if (isVector) {
-      try {
-        if (!map.getSource(TERRAIN_SOURCE_ID)) {
-          map.addSource(TERRAIN_SOURCE_ID, {
-            type: 'raster-dem',
-            tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
-            encoding: 'terrarium',
-            tileSize: 256,
-            maxzoom: 14,
-          });
-        }
-        map.setTerrain(enable3D ? { source: TERRAIN_SOURCE_ID, exaggeration: 1.4 } : null);
-      } catch {
-        // ignore
-      }
-
-      try {
-        map.setSky({
-          'sky-color': '#7dd3fc',
-          'sky-horizon-blend': 0.5,
-          'horizon-color': '#e0f2fe',
-          'horizon-fog-blend': 0.55,
-          'fog-color': '#f1f5f9',
-          'fog-ground-blend': 0.35,
-          'atmosphere-blend': 0.85,
-        });
-      } catch {
-        // ignore
-      }
-    } else {
-      try {
-        map.setTerrain(null);
-      } catch {
-        // ignore
-      }
-    }
-  };
-
   const setupMapLayers = (map: maplibregl.Map) => {
-    apply3DEnvironment(map, cameraModeRef.current === 'eye3d', mapThemeRef.current);
-
     if (!map.getSource(SOURCE_ROUTES_ID)) {
       map.addSource(SOURCE_ROUTES_ID, {
         type: 'geojson',
@@ -314,12 +200,13 @@ export function TransitMap3D({
 
     const map = new maplibregl.Map({
       container: el,
-      style: STYLES.liberty.style,
+      style: STYLES.raster.style,
       center: [center[1], center[0]],
-      zoom: 13.5,
-      pitch: 60,
-      bearing: -20,
-      maxPitch: 85,
+      zoom: 13,
+      pitch: 0,
+      bearing: 0,
+      maxPitch: 0,
+      pitchWithRotate: false,
     });
 
     map.on('style.load', () => {
@@ -328,6 +215,7 @@ export function TransitMap3D({
     });
 
     map.on('load', () => {
+      setupMapLayers(map);
       map.resize();
     });
 
@@ -353,47 +241,9 @@ export function TransitMap3D({
   const handleSelectTheme = (theme: MapTheme) => {
     const map = mapRef.current;
     setMapTheme(theme);
-    mapThemeRef.current = theme;
-    if (theme === 'raster') {
-      setCameraMode('top2d');
-      cameraModeRef.current = 'top2d';
-    }
     if (map) {
       map.setStyle(STYLES[theme].style);
-      if (theme === 'raster') {
-        map.easeTo({ pitch: 0, bearing: 0, duration: 500 });
-      }
-    }
-  };
-
-  const handleCameraPreset = (mode: 'eye3d' | 'top2d') => {
-    const map = mapRef.current;
-    setCameraMode(mode);
-    cameraModeRef.current = mode;
-
-    if (!map) return;
-
-    if (mode === 'eye3d') {
-      if (mapThemeRef.current === 'raster') {
-        setMapTheme('liberty');
-        mapThemeRef.current = 'liberty';
-        map.setStyle(STYLES.liberty.style);
-      } else {
-        apply3DEnvironment(map, true, mapThemeRef.current);
-      }
-      map.easeTo({
-        pitch: 68,
-        zoom: Math.max(map.getZoom(), 15.5),
-        bearing: -20,
-        duration: 750,
-      });
-    } else {
-      apply3DEnvironment(map, false, mapThemeRef.current);
-      map.easeTo({
-        pitch: 0,
-        bearing: 0,
-        duration: 600,
-      });
+      map.easeTo({ pitch: 0, bearing: 0, duration: 300 });
     }
   };
 
@@ -451,7 +301,7 @@ export function TransitMap3D({
         for (const pt of leg.geometry) boundsPts.push(toLngLat(pt));
       }
 
-      // 3. Trip / Dashboard mode geometry (glowing blue primary route)
+      // 3. Trip / Dashboard mode geometry
       if (budgetMode && budgetMode.geometry.length >= 2) {
         const isAir = budgetMode.mode === 'flight';
         const c = budgetMode.mode === 'bus' ? '#2563eb' : getModeColor(budgetMode.mode);
@@ -594,8 +444,6 @@ export function TransitMap3D({
         boundsPts.push([vehicle.lon, vehicle.lat]);
       }
 
-      const targetPitch = cameraModeRef.current === 'eye3d' ? 60 : 0;
-
       if (boundsPts.length > 1 && !userLocation) {
         const bounds = boundsPts.reduce(
           (b, coord) => b.extend(coord),
@@ -604,11 +452,12 @@ export function TransitMap3D({
         map.fitBounds(bounds, {
           padding: 48,
           maxZoom: 15,
-          pitch: targetPitch,
-          duration: 750,
+          pitch: 0,
+          bearing: 0,
+          duration: 650,
         });
       } else if (boundsPts.length === 1 && !userLocation) {
-        map.flyTo({ center: boundsPts[0], zoom: 15, pitch: targetPitch, duration: 650 });
+        map.flyTo({ center: boundsPts[0], zoom: 15, pitch: 0, bearing: 0, duration: 600 });
       }
     };
 
@@ -663,8 +512,9 @@ export function TransitMap3D({
     map.flyTo({
       center: [userLocation[1], userLocation[0]],
       zoom: Math.max(map.getZoom(), 15),
-      pitch: cameraModeRef.current === 'eye3d' ? 62 : 0,
-      duration: 650,
+      pitch: 0,
+      bearing: 0,
+      duration: 600,
     });
 
     userMarkerRef.current = marker;
@@ -676,8 +526,9 @@ export function TransitMap3D({
     map.flyTo({
       center: [focusedPoint[1], focusedPoint[0]],
       zoom: 15.5,
-      pitch: cameraModeRef.current === 'eye3d' ? 64 : 0,
-      duration: 650,
+      pitch: 0,
+      bearing: 0,
+      duration: 600,
     });
   }, [focusedPoint]);
 
@@ -691,59 +542,31 @@ export function TransitMap3D({
       : 'TfL Bus 24 - 2 min away';
 
   return (
-    <div className="relative h-full min-h-[260px] w-full overflow-hidden rounded-3xl border border-white/80 bg-slate-200 shadow-[0_14px_38px_-12px_rgba(30,58,138,0.18)]">
+    <div className="relative h-full min-h-[260px] w-full overflow-hidden rounded-3xl border border-white/80 bg-slate-100 shadow-[0_14px_38px_-12px_rgba(30,58,138,0.18)]">
       <div ref={containerRef} className="h-full min-h-[260px] w-full" />
 
-      {/* Top-Left: 3D/2D View Toggle Pill + Style Selector */}
-      <div className="absolute left-3 top-3 z-20 flex flex-wrap items-center gap-1.5">
-        <div className="inline-flex items-center gap-1 rounded-full border border-white/80 bg-white/85 p-1 shadow-md backdrop-blur-xl">
+      {/* Top-Left: Clean 2D Map Style Switcher (Raster default + Positron) */}
+      <div className="absolute left-3 top-3 z-20 flex items-center gap-1 rounded-full border border-white/80 bg-white/90 p-1 shadow-md backdrop-blur-xl">
+        <Layers className="ml-2 h-3.5 w-3.5 text-blue-600" />
+        {(Object.keys(STYLES) as MapTheme[]).map((key) => (
           <button
+            key={key}
             type="button"
-            onClick={() => handleCameraPreset('eye3d')}
-            className={`flex min-h-[36px] items-center gap-1 rounded-full px-3 text-xs font-extrabold transition ${
-              cameraMode === 'eye3d'
-                ? 'bg-blue-600 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
+            onClick={() => handleSelectTheme(key)}
+            className={`min-h-[34px] rounded-full px-3 text-xs font-bold transition ${
+              mapTheme === key
+                ? 'bg-blue-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
-            <Eye className="h-3.5 w-3.5" />
-            <span>3D</span>
+            {STYLES[key].label}
           </button>
-          <button
-            type="button"
-            onClick={() => handleCameraPreset('top2d')}
-            className={`flex min-h-[36px] items-center gap-1 rounded-full px-3 text-xs font-extrabold transition ${
-              cameraMode === 'top2d'
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Box className="h-3.5 w-3.5" />
-            <span>2D</span>
-          </button>
-        </div>
-
-        <div className="hidden items-center gap-1 rounded-full border border-white/80 bg-white/85 p-1 shadow-md backdrop-blur-xl sm:inline-flex">
-          {(Object.keys(STYLES) as MapTheme[]).map((key) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => handleSelectTheme(key)}
-              className={`min-h-[32px] rounded-full px-2.5 text-[11px] font-bold transition ${
-                mapTheme === key
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              {STYLES[key].label}
-            </button>
-          ))}
-        </div>
+        ))}
       </div>
 
       {/* Top-Right: Compass, Zoom & Location Controls */}
       <div className="absolute right-3 top-3 z-20 flex items-center gap-1.5">
-        <div className="inline-flex items-center overflow-hidden rounded-full border border-white/80 bg-white/85 shadow-md backdrop-blur-xl">
+        <div className="inline-flex items-center overflow-hidden rounded-full border border-white/80 bg-white/90 shadow-md backdrop-blur-xl">
           <button
             type="button"
             onClick={() => mapRef.current?.zoomIn({ duration: 250 })}
@@ -762,7 +585,7 @@ export function TransitMap3D({
           </button>
           <button
             type="button"
-            onClick={() => mapRef.current?.easeTo({ bearing: 0, duration: 400 })}
+            onClick={() => mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: 300 })}
             aria-label="Reset compass north"
             title="Reset Compass North"
             className="flex min-h-[38px] min-w-[38px] items-center justify-center text-blue-600 hover:bg-blue-50"
@@ -779,7 +602,7 @@ export function TransitMap3D({
           className={`flex min-h-[38px] min-w-[38px] items-center justify-center rounded-full border px-2.5 text-xs font-bold shadow-md backdrop-blur-xl transition ${
             setLocationMode
               ? 'border-blue-600 bg-blue-600 text-white'
-              : 'border-white/80 bg-white/85 text-slate-700 hover:bg-white'
+              : 'border-white/80 bg-white/90 text-slate-700 hover:bg-white'
           }`}
         >
           <MousePointerClick className="h-4 w-4" />
@@ -800,12 +623,12 @@ export function TransitMap3D({
       {/* Set Location Active Hint */}
       {setLocationMode && (
         <div className="pointer-events-none absolute left-1/2 top-16 z-20 -translate-x-1/2 rounded-full bg-blue-600 px-3.5 py-1 text-xs font-bold text-white shadow-lg">
-          Tap anywhere on the 3D map to drop your pin
+          Tap anywhere on the map to drop your pin
         </div>
       )}
 
       {/* Live Floating Bus Status Tooltip */}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex items-center gap-2.5 rounded-2xl border border-white/85 bg-white/90 px-3.5 py-2 shadow-lg backdrop-blur-xl">
+      <div className="pointer-events-none absolute bottom-3 left-3 z-20 inline-flex items-center gap-2.5 rounded-2xl border border-white/85 bg-white/95 px-3.5 py-2 shadow-lg backdrop-blur-xl">
         <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-blue-600 text-white shadow-xs">
           <Bus className="h-3.5 w-3.5" />
         </span>
@@ -817,7 +640,7 @@ export function TransitMap3D({
           <div className="text-[10px] font-semibold text-slate-500">
             {nearestLive
               ? `Next: ${nearestLive.nextStopName}`
-              : '3D Isometric Corridor • Live Telemetry'}
+              : 'Live Corridor • Real-Time Telemetry'}
           </div>
         </div>
       </div>

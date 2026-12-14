@@ -47,7 +47,7 @@ export function Navbar({
                 ZTransit
               </h1>
               <span className="hidden rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-blue-700 ring-1 ring-blue-200 sm:inline-block">
-                3D Live
+                LIVE
               </span>
             </div>
             <p className="text-[11px] font-medium text-slate-500">

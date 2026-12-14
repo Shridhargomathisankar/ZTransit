@@ -41,3 +41,17 @@
     box-shadow: 0 0 0 12px rgba(37, 99, 235, 0);
   }
 }
+
+/* Hide any injected Powered by Netlify floating drawer/badge */
+[data-netlify-deploy-preview],
+.netlify-badge,
+.netlify-widget,
+#netlify-identity-widget,
+iframe[src*="netlify.com"],
+a[href*="netlify.com"][style*="fixed"],
+div[class*="netlify"][style*="fixed"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}

@@ -62,7 +62,7 @@ export function MetroTrainsPanel({ source, onHighlightCorridor }: MetroTrainsPan
           </span>
         </div>
         <p className="mt-1 text-[11px] text-indigo-700">
-          Tap any corridor below to visualize stations and path on the 3D map.
+          Tap any corridor below to visualize stations and path on the map.
         </p>
       </div>
 
