@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Clock, Map as MapIcon, Navigation, Radio, Route } from 'lucide-react';
 import { Navbar } from './components/Navbar.tsx';
+import { Sidebar } from './components/Sidebar.tsx';
 import { TransitMap3D } from './components/TransitMap3D.tsx';
+import { HomeDashboard } from './components/HomeDashboard.tsx';
 import { RouteExplorer } from './components/RouteExplorer.tsx';
 import { StopSchedules } from './components/StopSchedules.tsx';
 import { JourneyPlanner } from './components/JourneyPlanner.tsx';
 import { TripBudgetPlanner } from './components/TripBudgetPlanner.tsx';
 import { LiveTracker } from './components/LiveTracker.tsx';
+import { MetroTrainsPanel } from './components/MetroTrainsPanel.tsx';
+import { SettingsPanel } from './components/SettingsPanel.tsx';
+import { LiveTickerBar } from './components/LiveTickerBar.tsx';
 import { ApiInspector } from './components/ApiInspector.tsx';
 import { useAccurateLocation } from './hooks/useAccurateLocation.ts';
 import { fetchHealth } from './services/transitApi.ts';
@@ -23,17 +27,10 @@ import type {
   TripModeOption,
 } from './types/transit.ts';
 
-const TABS: { id: ActiveTab; label: string; icon: typeof Route }[] = [
-  { id: 'routes', label: 'Routes', icon: Route },
-  { id: 'stops', label: 'Schedules', icon: Clock },
-  { id: 'journey', label: 'Journey', icon: Navigation },
-  { id: 'live', label: 'Live Bus', icon: Radio },
-];
-
 export default function App() {
   const [appMode, setAppMode] = useState<AppMode>('transit');
   const [source, setSource] = useState<DataSource>('chennai');
-  const [activeTab, setActiveTab] = useState<ActiveTab>('routes');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [apiHistory, setApiHistory] = useState<ApiMeta[]>([]);
   const [health, setHealth] = useState<HealthStatus | null>(null);
@@ -104,11 +101,13 @@ export default function App() {
     setFocusedPoint(nextSource === 'chennai' ? [13.0827, 80.2707] : [51.5074, -0.1278]);
   };
 
-  const handleTabChange = (tab: ActiveTab) => {
+  const handleSelectTab = (tab: ActiveTab) => {
+    setAppMode('transit');
     setActiveTab(tab);
     if (tab !== 'journey') setSelectedJourney(null);
     if (tab !== 'live') setLiveVehicles([]);
-    if (tab !== 'routes') setRoutePolylines([]);
+    if (tab !== 'routes' && tab !== 'metro') setRoutePolylines([]);
+    if (tab !== 'home') setSelectedBudgetMode(null);
   };
 
   const handleLocateUser = useCallback(() => {
@@ -179,6 +178,7 @@ export default function App() {
   const handleViewStopSchedule = useCallback((stop: TransitStop) => {
     setSelectedStop(stop);
     setFocusedPoint([stop.lat, stop.lon]);
+    setAppMode('transit');
     setActiveTab('stops');
   }, []);
 
@@ -186,8 +186,30 @@ export default function App() {
     setFocusedPoint([vehicle.lat, vehicle.lon]);
   }, []);
 
+  const mapNode = (
+    <TransitMap3D
+      center={defaultCenter}
+      source={source}
+      stops={mapStops}
+      routePolylines={routePolylines}
+      journey={selectedJourney}
+      budgetMode={selectedBudgetMode}
+      liveVehicles={liveVehicles}
+      focusedPoint={focusedPoint}
+      userLocation={userLocation}
+      userAreaLabel={userAreaLabel}
+      userAccuracyMeters={userAccuracyMeters}
+      selectedStopId={selectedStop?.id || null}
+      onSelectStop={handleViewStopSchedule}
+      onLocateMe={handleLocateUser}
+      onLocationChange={handleUserLocationChange}
+    />
+  );
+
+  const showHomeDashboard = appMode === 'transit' && activeTab === 'home';
+
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-50">
+    <div className="flex min-h-screen flex-col overflow-x-hidden bg-gradient-to-br from-slate-100 via-blue-50/75 to-indigo-100/65 pb-16 md:h-screen md:overflow-hidden md:pb-0">
       <Navbar
         appMode={appMode}
         onAppModeChange={handleAppModeChange}
@@ -199,40 +221,43 @@ export default function App() {
         health={health}
       />
 
-      {/* Split-Screen Main Workspace */}
-      <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        {/* Left Control Panel */}
-        <aside className="flex h-[54%] w-full flex-col border-b border-slate-200 bg-white lg:h-full lg:w-[440px] lg:shrink-0 lg:border-b-0 lg:border-r">
-          {appMode === 'transit' ? (
-            <>
-              {/* Original 4-Tab Local Transit Bar */}
-              <nav
-                className="grid grid-cols-4 gap-1 border-b border-slate-200 bg-slate-50/70 p-2"
-                aria-label="Transit Tools"
-              >
-                {TABS.map((tab) => {
-                  const Icon = tab.icon;
-                  const active = activeTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => handleTabChange(tab.id)}
-                      className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-semibold transition ${
-                        active
-                          ? 'bg-white text-red-600 shadow-xs ring-1 ring-slate-200'
-                          : 'text-slate-600 hover:bg-white/60 hover:text-slate-900'
-                      }`}
-                    >
-                      <Icon className="h-4 w-4" />
-                      <span>{tab.label}</span>
-                    </button>
-                  );
-                })}
-              </nav>
+      {/* Main Responsive Workspace */}
+      <div className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-3 p-3 sm:p-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
+          {/* Left Soft-Glass Sidebar (Desktop) & Bottom Bar (Mobile) */}
+          <Sidebar
+            appMode={appMode}
+            activeTab={activeTab}
+            onSelectTab={handleSelectTab}
+            onSelectPlanner={() => handleAppModeChange('planner')}
+            onToggleInspector={() => setInspectorOpen((v) => !v)}
+          />
 
-              <div className="min-h-0 flex-1 overflow-hidden p-3.5">
-                {activeTab === 'routes' && (
+          {/* Main Content Area */}
+          {showHomeDashboard ? (
+            <HomeDashboard
+              source={source}
+              onApiMeta={recordApiMeta}
+              onModeSelected={handleBudgetModeSelected}
+              onOpenTripPlanner={() => handleAppModeChange('planner')}
+              mapSlot={mapNode}
+            />
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col gap-3 md:flex-row">
+              {/* Interactive Map (First on Mobile at 40vh, Right/Center on Desktop) */}
+              <div className="order-1 h-[40vh] min-h-[260px] md:order-2 md:h-full md:flex-1">
+                {mapNode}
+              </div>
+
+              {/* Active Feature Panel */}
+              <section className="order-2 flex min-h-0 w-full flex-col overflow-hidden rounded-3xl border border-white/80 bg-white/85 p-3.5 shadow-[0_12px_36px_-12px_rgba(30,58,138,0.14)] backdrop-blur-xl md:order-1 md:h-full md:w-[390px] md:shrink-0 xl:w-[430px]">
+                {appMode === 'planner' ? (
+                  <TripBudgetPlanner
+                    source={source}
+                    onApiMeta={recordApiMeta}
+                    onModeSelected={handleBudgetModeSelected}
+                  />
+                ) : activeTab === 'routes' ? (
                   <RouteExplorer
                     source={source}
                     onApiMeta={recordApiMeta}
@@ -240,9 +265,7 @@ export default function App() {
                     onFocusStop={handleFocusStop}
                     onViewStopSchedule={handleViewStopSchedule}
                   />
-                )}
-
-                {activeTab === 'stops' && (
+                ) : activeTab === 'stops' ? (
                   <StopSchedules
                     source={source}
                     preselectedStop={selectedStop}
@@ -257,69 +280,45 @@ export default function App() {
                     onStopsLoaded={handleStopsLoaded}
                     onFocusStop={handleFocusStop}
                   />
-                )}
-
-                {activeTab === 'journey' && (
+                ) : activeTab === 'journey' ? (
                   <JourneyPlanner
                     source={source}
                     onApiMeta={recordApiMeta}
                     onJourneySelected={handleJourneySelected}
                   />
-                )}
-
-                {activeTab === 'live' && (
+                ) : activeTab === 'live' ? (
                   <LiveTracker
                     source={source}
                     onApiMeta={recordApiMeta}
                     onLiveDataLoaded={handleLiveDataLoaded}
                     onFocusVehicle={handleFocusVehicle}
                   />
+                ) : activeTab === 'metro' ? (
+                  <MetroTrainsPanel
+                    source={source}
+                    onHighlightCorridor={handleRouteLoaded}
+                  />
+                ) : (
+                  <SettingsPanel
+                    source={source}
+                    onSourceChange={handleSourceChange}
+                    inspectorOpen={inspectorOpen}
+                    onToggleInspector={() => setInspectorOpen((v) => !v)}
+                    onLocateMe={handleLocateUser}
+                  />
                 )}
-              </div>
-            </>
-          ) : (
-            <div className="min-h-0 flex-1 overflow-hidden p-3.5">
-              <TripBudgetPlanner
-                source={source}
-                onApiMeta={recordApiMeta}
-                onModeSelected={handleBudgetModeSelected}
-              />
+              </section>
             </div>
           )}
-        </aside>
+        </div>
 
-        {/* Right Interactive 3D WebGL Map */}
-        <section className="relative min-h-[520px] flex-1">
-          <TransitMap3D
-            center={defaultCenter}
-            stops={mapStops}
-            routePolylines={routePolylines}
-            journey={selectedJourney}
-            budgetMode={selectedBudgetMode}
-            liveVehicles={liveVehicles}
-            focusedPoint={focusedPoint}
-            userLocation={userLocation}
-            userAreaLabel={userAreaLabel}
-            userAccuracyMeters={userAccuracyMeters}
-            selectedStopId={selectedStop?.id || null}
-            onSelectStop={handleViewStopSchedule}
-            onLocateMe={handleLocateUser}
-            onLocationChange={handleUserLocationChange}
-          />
-
-          {/* Dynamic Active Network Badge */}
-          <div className="pointer-events-none absolute left-3 top-3 z-20 hidden items-center gap-2 rounded-xl border border-white/20 bg-slate-900/85 px-3 py-1.5 text-xs font-semibold text-white shadow-lg backdrop-blur-md sm:inline-flex">
-            <MapIcon className="h-3.5 w-3.5 text-emerald-400" />
-            <span>
-              {appMode === 'planner'
-                ? 'ZTransit Trip Planner (Pan-India)'
-                : source === 'chennai'
-                  ? 'Chennai Transit 3D'
-                  : 'Demo: TfL Live 3D'}
-            </span>
-          </div>
-        </section>
-      </main>
+        {/* Bottom Live Ticker Bar + FAB */}
+        <LiveTickerBar
+          source={source}
+          onQuickAction={handleLocateUser}
+          onOpenInspector={() => setInspectorOpen((v) => !v)}
+        />
+      </div>
 
       {/* Collapsible Live API Inspector Drawer */}
       <ApiInspector

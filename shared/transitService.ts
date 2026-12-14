@@ -2127,6 +2127,7 @@ export async function getTripSuggestions(params: {
 export async function getTripBudget(params: {
   from: string;
   to: string;
+  scope?: string;
   tripType?: string;
   budget?: string;
   bikeType?: string;
@@ -2185,6 +2186,7 @@ export async function getTripBudget(params: {
     };
   }
 
+  const scope = params.scope === 'urban' ? 'urban' : 'panindia';
   const tripType: TripDirectionMode = params.tripType === 'oneway' ? 'oneway' : 'roundtrip';
   const mult = tripType === 'roundtrip' ? 2 : 1;
 
@@ -2352,6 +2354,180 @@ export async function getTripBudget(params: {
     Math.round((eachWayFlightBasisKm / 720) * 60) + 110
   );
   const flightArc = buildFlightArc(originAirport, destAirport);
+
+  if (scope === 'urban') {
+    const urbanBusCost = Math.min(45, Math.max(10, Math.round(7 + eachWayRoadDistanceKm * 1.15))) * mult;
+    const urbanBusEachWay = Math.round(urbanBusCost / mult);
+    const urbanBusMin = Math.max(16, Math.round(eachWayDriveMin * 1.25 + 6)) * mult;
+
+    const metroEachWayCost = Math.min(60, Math.max(15, Math.round(10 + straightDistanceKm * 3.1)));
+    const metroCost = metroEachWayCost * mult;
+    const metroEachWayMin = Math.max(12, Math.round((straightDistanceKm / 34) * 60) + 6);
+
+    const autoEachWayCost = Math.max(50, Math.round(35 + eachWayRoadDistanceKm * 14));
+    const autoCost = autoEachWayCost * mult;
+    const autoEachWayMin = Math.max(10, Math.round(eachWayDriveMin * 0.95));
+
+    const cabEachWayCost = Math.max(85, Math.round(55 + eachWayRoadDistanceKm * 19));
+    const cabCost = cabEachWayCost * mult;
+    const cabEachWayMin = Math.max(12, Math.round(eachWayDriveMin * 1.05));
+
+    const bikeUrbanEachWay = Math.max(15, Math.round(bikeEachWayCost + 18));
+    const bikeUrbanCost = bikeUrbanEachWay * mult;
+    const bikeUrbanMin = Math.max(10, Math.round(eachWayDriveMin * 0.82)) * mult;
+
+    const busCo2 = +(roadDistanceKm * 0.042).toFixed(2);
+    const cabCo2 = +(roadDistanceKm * 0.145).toFixed(2);
+    const ecoSavedKg = Math.max(0.4, +(cabCo2 - busCo2).toFixed(1));
+
+    const urbanModes: TripModeOption[] = [
+      {
+        mode: 'bus',
+        label: 'MTC Bus',
+        subtitle: 'Cheapest • Live Tracked',
+        tagText: 'Cheapest • Live Tracked',
+        totalCostInr: urbanBusCost,
+        eachWayCostInr: urbanBusEachWay,
+        durationMinutes: urbanBusMin,
+        eachWayDurationMinutes: Math.round(urbanBusMin / mult),
+        distanceKm: roadDistanceKm,
+        eachWayDistanceKm: eachWayRoadDistanceKm,
+        transfers: eachWayBusTransfers * mult,
+        co2Kg: busCo2,
+        efficiencyLabel: 'MTC Live Corridor',
+        withinBudget: maxBudgetInr === null || urbanBusCost <= maxBudgetInr,
+        overBudgetByInr: maxBudgetInr !== null ? Math.max(0, urbanBusCost - maxBudgetInr) : 0,
+        badges: ['CHEAPEST', 'BEST BUDGET FIT'],
+        breakdown: [
+          { label: 'MTC Fare Slab', value: `₹${urbanBusEachWay} each way` },
+          { label: 'Road Distance', value: `${roadDistanceKm} km` },
+          { label: 'Live Corridor', value: 'MTC 21G / 47A' },
+        ],
+        geometry: osrm.polyline,
+        waypoints: waypointsBase,
+      },
+      {
+        mode: 'metro',
+        label: 'Metro CMRL',
+        subtitle: 'Fastest • AC Comfort',
+        tagText: 'Fastest • AC Comfort',
+        totalCostInr: metroCost,
+        eachWayCostInr: metroEachWayCost,
+        durationMinutes: metroEachWayMin * mult,
+        eachWayDurationMinutes: metroEachWayMin,
+        distanceKm: +(straightDistanceKm * mult).toFixed(2),
+        eachWayDistanceKm: straightDistanceKm,
+        transfers: 0,
+        co2Kg: +(straightDistanceKm * mult * 0.025).toFixed(2),
+        efficiencyLabel: 'CMRL Blue / Green',
+        withinBudget: maxBudgetInr === null || metroCost <= maxBudgetInr,
+        overBudgetByInr: maxBudgetInr !== null ? Math.max(0, metroCost - maxBudgetInr) : 0,
+        badges: ['FASTEST'],
+        breakdown: [
+          { label: 'CMRL Smart Card', value: `₹${metroEachWayCost} each way` },
+          { label: 'Frequency', value: 'Every 5–7 min' },
+          { label: 'Climate Control', value: 'Full AC Coaches' },
+        ],
+        geometry: trainPoly,
+        waypoints: waypointsBase,
+      },
+      {
+        mode: 'auto',
+        label: 'Auto-Rickshaw',
+        subtitle: 'Direct • Door-to-Door',
+        tagText: 'Direct • Door-to-Door',
+        totalCostInr: autoCost,
+        eachWayCostInr: autoEachWayCost,
+        durationMinutes: autoEachWayMin * mult,
+        eachWayDurationMinutes: autoEachWayMin,
+        distanceKm: roadDistanceKm,
+        eachWayDistanceKm: eachWayRoadDistanceKm,
+        transfers: 0,
+        co2Kg: +(roadDistanceKm * 0.09).toFixed(2),
+        efficiencyLabel: 'Meter / App Auto',
+        withinBudget: maxBudgetInr === null || autoCost <= maxBudgetInr,
+        overBudgetByInr: maxBudgetInr !== null ? Math.max(0, autoCost - maxBudgetInr) : 0,
+        badges: [],
+        breakdown: [
+          { label: 'Base + Distance', value: `₹${autoEachWayCost} each way` },
+          { label: 'Door-to-Door', value: 'Zero walking transfers' },
+        ],
+        geometry: osrm.polyline,
+        waypoints: waypointsBase,
+      },
+      {
+        mode: 'cab',
+        label: 'Cab / Ride-Share',
+        subtitle: 'Comfort Choice',
+        tagText: 'Comfort Choice',
+        totalCostInr: cabCost,
+        eachWayCostInr: cabEachWayCost,
+        durationMinutes: cabEachWayMin * mult,
+        eachWayDurationMinutes: cabEachWayMin,
+        distanceKm: roadDistanceKm,
+        eachWayDistanceKm: eachWayRoadDistanceKm,
+        transfers: 0,
+        co2Kg: cabCo2,
+        efficiencyLabel: 'AC Sedan / Mini',
+        withinBudget: maxBudgetInr === null || cabCost <= maxBudgetInr,
+        overBudgetByInr: maxBudgetInr !== null ? Math.max(0, cabCost - maxBudgetInr) : 0,
+        badges: [],
+        breakdown: [
+          { label: 'Estimated Fare', value: `₹${cabEachWayCost} each way` },
+          { label: 'Road Distance', value: `${roadDistanceKm} km` },
+        ],
+        geometry: osrm.polyline,
+        waypoints: waypointsBase,
+      },
+      {
+        mode: 'bike',
+        label: 'Two-Wheeler',
+        subtitle: 'Quickest Route',
+        tagText: 'Quickest Route',
+        totalCostInr: bikeUrbanCost,
+        eachWayCostInr: bikeUrbanEachWay,
+        durationMinutes: bikeUrbanMin,
+        eachWayDurationMinutes: Math.round(bikeUrbanMin / mult),
+        distanceKm: roadDistanceKm,
+        eachWayDistanceKm: eachWayRoadDistanceKm,
+        transfers: 0,
+        co2Kg: +(bikeEachWayCo2Kg * mult).toFixed(2),
+        efficiencyLabel: bikeEfficiencyLabel,
+        withinBudget: maxBudgetInr === null || bikeUrbanCost <= maxBudgetInr,
+        overBudgetByInr: maxBudgetInr !== null ? Math.max(0, bikeUrbanCost - maxBudgetInr) : 0,
+        badges: [],
+        breakdown: [
+          ...bikeBreakdown,
+          ...(mult === 2 ? [{ label: 'Each-Way Cost', value: `₹${bikeUrbanEachWay}` }] : []),
+        ],
+        geometry: osrm.polyline,
+        waypoints: waypointsBase,
+      },
+    ];
+
+    const durations = urbanModes.map((m) => m.durationMinutes);
+    return {
+      ok: true,
+      data: {
+        origin,
+        destination,
+        tripType,
+        roadDistanceKm,
+        eachWayRoadDistanceKm,
+        straightDistanceKm,
+        ecoSavedKg,
+        minDurationMin: Math.min(...durations),
+        maxDurationMin: Math.max(...durations),
+        maxBudgetInr,
+        recommendedMode: 'bus',
+        modes: urbanModes,
+      },
+      meta: {
+        ...osrm.meta,
+        note: `Computed 5-mode urban comparison (${roadDistanceKm} km ${tripType}) via OSRM + Photon.`,
+      },
+    };
+  }
 
   const rawModes: TripModeOption[] = [
     {
@@ -2697,6 +2873,7 @@ export async function dispatchTransitRequest(
     const res = await getTripBudget({
       from: query.from || '',
       to: query.to || '',
+      scope: query.scope,
       tripType: query.tripType,
       budget: query.budget,
       bikeType: query.bikeType,

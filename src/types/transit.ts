@@ -2,11 +2,11 @@ export type DataSource = 'chennai' | 'tfl';
 
 export type AuthStatus = 'authenticated' | 'anonymous' | 'missing_key' | 'error';
 
-export type ActiveTab = 'routes' | 'stops' | 'journey' | 'live';
+export type ActiveTab = 'home' | 'routes' | 'stops' | 'journey' | 'live' | 'metro' | 'settings';
 
 export type AppMode = 'transit' | 'planner';
 
-export type TripModeId = 'bike' | 'car' | 'bus' | 'train' | 'flight';
+export type TripModeId = 'bike' | 'car' | 'bus' | 'train' | 'flight' | 'metro' | 'auto' | 'cab';
 
 export type TripDirectionMode = 'oneway' | 'roundtrip';
 
@@ -150,6 +150,7 @@ export interface TripModeOption {
   mode: TripModeId;
   label: string;
   subtitle: string;
+  tagText?: string;
   totalCostInr: number;
   eachWayCostInr: number;
   minCostInr?: number;
@@ -183,6 +184,9 @@ export interface TripBudgetResult {
   roadDistanceKm: number;
   eachWayRoadDistanceKm: number;
   straightDistanceKm: number;
+  ecoSavedKg?: number;
+  minDurationMin?: number;
+  maxDurationMin?: number;
   maxBudgetInr: number | null;
   recommendedMode: TripModeId;
   modes: TripModeOption[];

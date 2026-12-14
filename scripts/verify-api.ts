@@ -15,6 +15,7 @@ async function main() {
     ['/api/suggest', { source: 'chennai', q: 'Anna' }],
     ['/api/trip-suggest', { q: 'Jaipur' }],
     ['/api/reverse-geocode', { lat: '12.9249', lon: '80.1275' }],
+    ['/api/trip-budget', { from: 'Guindy', to: 'T. Nagar', scope: 'urban', tripType: 'oneway' }],
     ['/api/trip-budget', { from: 'Tambaram', to: 'T. Nagar', tripType: 'oneway', budget: '150', bikeType: 'ev' }],
     ['/api/trip-budget', { from: 'Chennai Central', to: 'Bengaluru', tripType: 'roundtrip', budget: '1500' }],
     ['/api/trip-budget', { from: 'Mumbai', to: 'Goa', tripType: 'roundtrip', budget: '3500', bikeType: 'ev', carType: 'ev' }],

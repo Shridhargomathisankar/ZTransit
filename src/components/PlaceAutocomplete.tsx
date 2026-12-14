@@ -115,7 +115,7 @@ export function PlaceAutocomplete({
         }}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className={`w-full rounded-xl border border-slate-200 bg-white py-2 ${
+        className={`min-h-[44px] w-full rounded-xl border border-slate-200 bg-white py-2 ${
           showSearchIcon ? 'pl-9' : 'pl-3'
         } pr-8 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 ${focusRingClass}`}
       />
@@ -133,7 +133,7 @@ export function PlaceAutocomplete({
               <button
                 type="button"
                 onClick={() => handleChoose(item)}
-                className="flex w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition hover:bg-slate-50"
+                className="flex min-h-[44px] w-full items-start justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition hover:bg-slate-50"
               >
                 <div className="flex min-w-0 items-start gap-2">
                   <MapPin
